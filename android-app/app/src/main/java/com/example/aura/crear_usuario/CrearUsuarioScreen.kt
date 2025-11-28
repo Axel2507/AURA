@@ -322,17 +322,7 @@ fun CrearUsuarioScreen(
                 }
             }
 
-            // --- Mensaje de Error (Sin cambios, ya usa el color del tema) ---
-            if (estado is EstadoRegistro.Error) {
-                Text(
-                    text = estado.mensaje,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(top = 16.dp, bottom = 8.dp)
-                )
-            } else {
                 Spacer(modifier = Modifier.height(24.dp))
-            }
 
             // --- Link a Iniciar Sesión (Actualizado) ---
             val annotatedText = buildAnnotatedString {

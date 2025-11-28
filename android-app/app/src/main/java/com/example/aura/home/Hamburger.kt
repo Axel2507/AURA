@@ -40,6 +40,7 @@ fun AppDrawerContent(
     var selectedItem by remember { mutableStateOf(0) } // 0 = Inicio
 
     ModalDrawerSheet(
+        modifier = Modifier.width(300.dp),
         drawerContainerColor = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(Modifier.fillMaxHeight()) {

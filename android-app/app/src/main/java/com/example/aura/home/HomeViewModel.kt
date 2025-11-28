@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -34,6 +35,7 @@ class HomeViewModel : ViewModel() {
 
     private val _userData = MutableStateFlow(UserData())
     val userData = _userData.asStateFlow()
+    private var listenerColorimetria: ListenerRegistration? = null
 
     private val _analisisColorimetria = MutableStateFlow(
         AnalisisPrevio(titulo = "Cargando...", fecha = "...", esPlaceholder = true)
@@ -42,7 +44,7 @@ class HomeViewModel : ViewModel() {
 
     init {
         fetchUserData()
-        fetchLatestColorimetryAnalisis()
+        iniciarEscuchaAnalisisEnTiempoReal()
     }
 
     private fun fetchUserData() {
@@ -69,60 +71,63 @@ class HomeViewModel : ViewModel() {
         }
     }
 
-    private fun fetchLatestColorimetryAnalisis() {
+
+    private fun iniciarEscuchaAnalisisEnTiempoReal() {
         val uid = auth.currentUser?.uid
 
-        // ✅ CAMBIO 2: Si no hay usuario, no continuar
         if (uid == null) {
-            Log.e(TAG, "fetchLatestColorimetryAnalisis: UID es nulo. Abortando.")
             _analisisColorimetria.value = AnalisisPrevio(
                 titulo = "Realizar Análisis",
-                fecha = "Inicia sesión para continuar",
+                fecha = "Inicia sesión",
                 esPlaceholder = true
             )
             return
         }
 
-        Log.d(TAG, "fetchLatestColorimetryAnalisis: Iniciando consulta para UID: $uid")
+        // 1. Removemos cualquier listener anterior para evitar duplicados
+        listenerColorimetria?.remove()
 
-        viewModelScope.launch {
-            try {
-                val query = db.collection("Usuarios").document(uid)
-                    .collection("AnalisisHechos")
-                    .whereIn("tipo", listOf("Colorimetria", "colorimetria"))
-                    .orderBy("fechaAnalisis", Query.Direction.DESCENDING)
-                    .limit(1)
+        Log.d(TAG, "🎧 Iniciando escucha en tiempo real para: $uid")
 
-                val snapshot = query.get().await()
-                Log.d(TAG, "fetchLatestColorimetryAnalisis: Documentos encontrados: ${snapshot.size()}")
+        val query = db.collection("Usuarios").document(uid)
+            .collection("AnalisisHechos")
+            .whereIn("tipo", listOf("Colorimetria", "colorimetria"))
+            .orderBy("fechaAnalisis", Query.Direction.DESCENDING)
+            .limit(1)
 
-                if (!snapshot.isEmpty) {
-                    val doc = snapshot.documents.first()
-                    val estacion = doc.getString("estacion") ?: "Resultado Guardado"
-                    val timestamp = doc.getTimestamp("fechaAnalisis")
-                    val fechaFormateada = if (timestamp != null) {
-                        val sdf = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale("es", "ES"))
-                        sdf.format(timestamp.toDate())
-                    } else {
-                        "Fecha desconocida"
-                    }
-                    Log.d(TAG, "Documento encontrado! Estacion: $estacion, Fecha: $fechaFormateada")
+        // 2. Usamos addSnapshotListener en lugar de get().await()
+        listenerColorimetria = query.addSnapshotListener { snapshot, error ->
 
-                    _analisisColorimetria.value = AnalisisPrevio(
-                        titulo = estacion,
-                        fecha = fechaFormateada,
-                        esPlaceholder = false
-                    )
+            if (error != null) {
+                Log.e(TAG, "Error escuchando análisis: ${error.message}")
+                return@addSnapshotListener
+            }
+
+            if (snapshot != null && !snapshot.isEmpty) {
+                // ¡HAY DATOS NUEVOS O CAMBIARON!
+                val doc = snapshot.documents.first()
+
+                // Formateamos el nombre para que se vea bonito (ej: invierno-oscuro -> Invierno Oscuro)
+                val estacionRaw = doc.getString("estacion") ?: "Resultado"
+                val tituloFormateado = estacionRaw.replace("-", " ").uppercase()
+
+                val timestamp = doc.getTimestamp("fechaAnalisis")
+                val fechaFormateada = if (timestamp != null) {
+                    val sdf = SimpleDateFormat("d 'de' MMMM", Locale("es", "ES"))
+                    sdf.format(timestamp.toDate())
                 } else {
-                    Log.w(TAG, "No se encontró ningún análisis de 'Colorimetria'.")
-                    _analisisColorimetria.value = AnalisisPrevio(
-                        titulo = "Realizar Análisis",
-                        fecha = "Descubre tu paleta ideal",
-                        esPlaceholder = true
-                    )
+                    "Reciente"
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "fetchLatestColorimetryAnalisis: ERROR: ${e.message}")
+
+                _analisisColorimetria.value = AnalisisPrevio(
+                    titulo = tituloFormateado,
+                    fecha = fechaFormateada,
+                    esPlaceholder = false
+                )
+                Log.d(TAG, "✅ UI Actualizada en tiempo real: $tituloFormateado")
+
+            } else {
+                // NO HAY ANÁLISIS AÚN
                 _analisisColorimetria.value = AnalisisPrevio(
                     titulo = "Realizar Análisis",
                     fecha = "Descubre tu paleta ideal",
@@ -133,7 +138,10 @@ class HomeViewModel : ViewModel() {
     }
     fun limpiarDatos() {
         Log.d(TAG, "🧹 Limpiando datos del ViewModel")
-        _userData.value = UserData() // Resetea a usuario vacío
+        listenerColorimetria?.remove()
+        _userData.value = UserData()
+
+        // CORRECCIÓN AQUÍ: Usamos argumentos nombrados
         _analisisColorimetria.value = AnalisisPrevio(
             titulo = "Cargando...",
             fecha = "...",
@@ -143,6 +151,10 @@ class HomeViewModel : ViewModel() {
     fun cargarDatos() {
         Log.d(TAG, "🔄 Recargando datos de usuario...")
         fetchUserData()
-        fetchLatestColorimetryAnalisis()
+        iniciarEscuchaAnalisisEnTiempoReal()
+    }
+    override fun onCleared() {
+        super.onCleared()
+        listenerColorimetria?.remove()
     }
 }

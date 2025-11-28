@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.ResolverStyle
 
 // EstadoRegistro (sin cambios)
 sealed class EstadoRegistro {
@@ -36,6 +39,17 @@ class CrearUsuarioViewModel : ViewModel() {
         apellidos: String,
         fechaNac: String
     ) {
+        // 1. VALIDACIÓN BÁSICA DE CAMPOS VACÍOS
+        if (email.isBlank() || pass.isBlank() || nombre.isBlank() || apellidos.isBlank()) {
+            _estadoRegistro.value = EstadoRegistro.Error("Todos los campos son obligatorios.")
+            return
+        }
+
+        // 2. VALIDACIÓN DE FECHA ESTRICTA
+        if (!esFechaValida(fechaNac)) {
+            _estadoRegistro.value = EstadoRegistro.Error("Ingresa una fecha válida (DD/MM/AAAA).")
+            return
+        }
         // Validación de campos vacíos
         if (email.isBlank() || pass.isBlank() || nombre.isBlank() || apellidos.isBlank() || fechaNac.isBlank()) {
             _estadoRegistro.value = EstadoRegistro.Error("Todos los campos son obligatorios.")
@@ -92,6 +106,26 @@ class CrearUsuarioViewModel : ViewModel() {
                 val mensajeError = e.localizedMessage ?: "Error desconocido"
                 _estadoRegistro.value = EstadoRegistro.Error("Error: $mensajeError")
             }
+        }
+    }
+    // --- FUNCIÓN AUXILIAR PARA VALIDAR FECHA ---
+    private fun esFechaValida(fecha: String): Boolean {
+        // Asumimos que la fecha llega limpia "DDMMAAAA" o formateada "DD/MM/AAAA"
+        // Tu UI manda la fecha formateada visualmente, pero asegurémonos de limpiarla
+        val fechaLimpia = fecha.replace("/", "")
+
+        if (fechaLimpia.length != 8) return false
+
+        return try {
+            val formatter = DateTimeFormatter.ofPattern("ddMMuuuu")
+                .withResolverStyle(ResolverStyle.STRICT) // STRICT evita fechas como 30 de Febrero
+            val fechaParsed = LocalDate.parse(fechaLimpia, formatter)
+
+            // Validar que no sea una fecha futura ni muy antigua (ej. año 1800)
+            val hoy = LocalDate.now()
+            fechaParsed.isBefore(hoy) && fechaParsed.year > 1900
+        } catch (e: Exception) {
+            false
         }
     }
 }

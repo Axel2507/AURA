@@ -6,6 +6,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -30,12 +33,14 @@ import com.example.aura.AuraSnackbar
 import com.example.aura.TipoMensaje
 import com.example.aura.crear_usuario.CrearUsuarioScreen
 import com.example.aura.crear_usuario.EstadoLogin
+import com.example.aura.crear_usuario.EstadoRegistro
 import com.example.aura.crear_usuario.ForgotPasswordScreen
 import com.example.aura.crear_usuario.LoginScreen
 import com.example.aura.crear_usuario.LoginViewModel
 import com.example.aura.home.AppDrawerContent
 import com.example.aura.home.HomeScreen
 import com.example.aura.home.HomeViewModel
+import com.example.aura.crear_usuario.CrearUsuarioViewModel
 import com.example.aura.home.MisDatosScreen
 import com.example.aura.home.MisDatosViewModel
 import com.example.aura.recomendaciones.RecomendacionesScreen
@@ -51,6 +56,7 @@ class MainActivity : ComponentActivity() {
     // ViewModels inyectados a nivel de actividad
     private val homeViewModel: HomeViewModel by viewModels()
     private val loginViewModel: LoginViewModel by viewModels()
+
     private val misDatosViewModel: MisDatosViewModel by viewModels()
 
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -91,7 +97,7 @@ class MainActivity : ComponentActivity() {
 
                 // 4. FUNCIÓN DE LOGOUT CORREGIDA
                 fun cerrarSesionCompleta() {
-                    Log.d(TAG, "🔴 cerrarSesionCompleta() llamado")
+                    Log.d(TAG, "cerrarSesionCompleta() llamado")
                     isCerrandoSesion = true
                     debeBloquearHome = true
                     mostrarMensaje("Cerrando sesión...", TipoMensaje.INFO)
@@ -200,7 +206,18 @@ class MainActivity : ComponentActivity() {
 
                         // --- REGISTRO ---
                         composable(Rutas.Registro.ruta) {
+                            val registroViewModel: CrearUsuarioViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+                            val estadoRegistro by registroViewModel.estadoRegistro.collectAsState()
+                            LaunchedEffect(estadoRegistro) {
+                                if (estadoRegistro is EstadoRegistro.Error) {
+                                    mostrarMensaje(
+                                        (estadoRegistro as EstadoRegistro.Error).mensaje,
+                                        TipoMensaje.ERROR
+                                    )
+                                }
+                            }
                             CrearUsuarioScreen(
+                                viewModel = registroViewModel,
                                 onRegistroExitoso = {
                                     mostrarMensaje("Cuenta creada con éxito", TipoMensaje.EXITO)
                                     navController.navigate(Rutas.Home.ruta) {
@@ -238,58 +255,73 @@ class MainActivity : ComponentActivity() {
 
                             // Aseguramos que el drawer empiece cerrado
                             LaunchedEffect(Unit) { drawerState.close() }
+                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                ModalNavigationDrawer(
+                                    drawerState = drawerState,
+                                    drawerContent = {
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
 
-                            ModalNavigationDrawer(
-                                drawerState = drawerState,
-                                drawerContent = {
-                                    AppDrawerContent(
-                                        nombreUsuario = userData.nombre,
-                                        onNavigateToHome = { scope.launch { drawerState.close() } },
-                                        onNavigateToProfile = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.MisDatos.ruta)
-                                        },
-                                        onNavigateToFavorites = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.Favorites.ruta)
-                                        },
-                                        onNavigateToColorimetria = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.AnalisisC.ruta)
-                                        },
-                                        onNavigateToCorporal = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.AnalisisB.ruta)
-                                        },
-                                        onNavigateToRecomendaciones = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.Recomendaciones.ruta)
-                                        },
-                                        onNavigateToMisDatos = {
-                                            scope.launch { drawerState.close() }
-                                            navController.navigate(Rutas.MisDatos.ruta)
-                                        },
-                                        onLogout = { cerrarSesionCompleta() } // Usamos la nueva función
-                                    )
-                                }
-                            ) {
-                                HomeScreen(
-                                    windowWidthSizeClass = windowSizeClass.widthSizeClass,
-                                    viewModel = homeViewModel,
-                                    onMenuClick = { scope.launch { drawerState.open() } },
-                                    onNavigateToAnalisisColor = {
-                                        navController.navigate(Rutas.AnalisisC.ruta) { launchSingleTop = true }
-                                    },
-                                    onNavigateToResultadoColor = { _ ->
-                                        navController.navigate(Rutas.ResultadoColor.ruta) { launchSingleTop = true }
-                                    },
-                                    onNavigateToCorporal = {
-                                        navController.navigate(Rutas.AnalisisB.ruta) { launchSingleTop = true }
-                                    },
-                                    onNavigateToHistorial = {
-                                        navController.navigate(Rutas.Historial.ruta) { launchSingleTop = true }
+                                            AppDrawerContent(
+                                                nombreUsuario = userData.nombre,
+                                                onNavigateToHome = { scope.launch { drawerState.close() } },
+                                                onNavigateToProfile = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.MisDatos.ruta)
+                                                },
+                                                onNavigateToFavorites = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.Favorites.ruta)
+                                                },
+                                                onNavigateToColorimetria = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.AnalisisC.ruta)
+                                                },
+                                                onNavigateToCorporal = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.AnalisisB.ruta)
+                                                },
+                                                onNavigateToRecomendaciones = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.Recomendaciones.ruta)
+                                                },
+                                                onNavigateToMisDatos = {
+                                                    scope.launch { drawerState.close() }
+                                                    navController.navigate(Rutas.MisDatos.ruta)
+                                                },
+                                                onLogout = { cerrarSesionCompleta() } // Usamos la nueva función
+                                            )
+                                        }
                                     }
-                                )
+                                ) {
+                                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+
+                                        HomeScreen(
+                                            windowWidthSizeClass = windowSizeClass.widthSizeClass,
+                                            viewModel = homeViewModel,
+                                            onMenuClick = { scope.launch { drawerState.open() } },
+                                            onNavigateToAnalisisColor = {
+                                                navController.navigate(Rutas.AnalisisC.ruta) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onNavigateToResultadoColor = { _ ->
+                                                navController.navigate(Rutas.ResultadoColor.ruta) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onNavigateToCorporal = {
+                                                navController.navigate(Rutas.AnalisisB.ruta) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
+                                            onNavigateToHistorial = {
+                                                navController.navigate(Rutas.Historial.ruta) {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
 

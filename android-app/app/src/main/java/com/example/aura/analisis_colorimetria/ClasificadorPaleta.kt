@@ -1,7 +1,6 @@
 package com.example.aura.analisis_colorimetria
 
 import android.util.Log
-import kotlin.math.abs
 
 class ClasificadorPaleta {
 
@@ -9,80 +8,86 @@ class ClasificadorPaleta {
         val huePiel: Float,
         val luminanciaPiel: Float,
         val luminanciaPelo: Float,
-        val luminanciaOjos: Float
+        val luminanciaOjos: Float // ¡Ahora sí la vamos a usar!
     )
 
     fun clasificarEstacionUniversal(datos: AnalisisColor): String {
-        Log.e("AURA_DEBUG", "================ INICIO CLASIFICACIÓN ================")
-        Log.d("AURA_DEBUG", "1. DATOS CRUDOS:")
-        Log.d("AURA_DEBUG", "   -> Hue Piel: ${datos.huePiel}°")
-        Log.d("AURA_DEBUG", "   -> Lum Piel: ${datos.luminanciaPiel}")
-        Log.d("AURA_DEBUG", "   -> Lum Pelo: ${datos.luminanciaPelo}")
+        Log.e("AURA_DEBUG", "=== CLASIFICACIÓN FINAL 4.0 (PRIORIDAD OJOS) ===")
 
-        // --- 1. CÁLCULO DE VARIABLES ---
+        // 1. CORRECCIÓN DE HUE (Igual)
+        val hueCorregido = if (datos.huePiel > 42f && datos.huePiel < 70f) {
+            datos.huePiel - 20f
+        } else {
+            datos.huePiel
+        }
 
-        // TEMPERATURA
-        val esFrio = datos.huePiel < 20f || datos.huePiel > 335f
+        // --- ANÁLISIS DE RASGOS ---
 
-        // PROFUNDIDAD
-        val esPielOscura = datos.luminanciaPiel < 120f
-        val esPielMedia = datos.luminanciaPiel in 120f..190f
-        val esPielClara = datos.luminanciaPiel > 190f
+        // A. PELO
+        val esPeloClaroReal = datos.luminanciaPelo > 110f
+        val esPeloMuyProfundo = datos.luminanciaPelo < 65f
 
-        // CONTRASTE (Ajustado para tu app)
-        val deltaContraste = abs(datos.luminanciaPiel - datos.luminanciaPelo)
-        val esAltoContraste = deltaContraste > 110f
-        val esBajoContraste = deltaContraste < 50f
+        // B. OJOS (EL ANCLA)
+        // < 65 es un café bastante oscuro o negro.
+        val esOjoOscuro = datos.luminanciaOjos < 65f
 
-        // INTENSIDAD
-        val esMuyCalido = datos.huePiel in 30f..50f
-        val esMuyFrio = datos.huePiel in 340f..360f || datos.huePiel in 0f..15f
+        // C. CONTRASTE
+        val diffPielPelo = datos.luminanciaPiel - datos.luminanciaPelo
 
-        // --- 2. ÁRBOL DE DECISIÓN (Nombres ajustados a tu Firebase) ---
+        // 2. DEFINICIÓN DE CATEGORÍA "DEEP" (PROFUNDA) - AJUSTADA
+        // Eres profundo si:
+        // A. Tu pelo es naturalmente negro (<65).
+        // B. OJO: Tienes ojos oscuros Y tu pelo no es rubio platino (<140).
+        //    (Esto captura a los Otoños Profundos con balayage/luces).
+        val esEstacionProfunda = esPeloMuyProfundo ||
+                (esOjoOscuro && datos.luminanciaPelo < 140f)
+
+        // 3. TEMPERATURA
+        val esFrio = hueCorregido < 18f || hueCorregido > 350f
+
+        // 4. ESTACIONES CLARAS (LIGHT) - EL VETO
+        // Para ser Light, necesitas Pelo Claro Y NO TENER OJOS OSCUROS.
+        // Aquí estaba el error: Tu pelo (133) activaba esto, pero tus ojos (48) deberían prohibirlo.
+        val esEstacionClara = esPeloClaroReal && datos.luminanciaPiel > 130f && !esOjoOscuro
+
+
+        // --- ÁRBOL DE DECISIÓN ---
 
         val resultado = if (esFrio) {
+            // === RAMA FRÍA ===
             when {
-                // 1. INVIERNO BRILLANTE
-                esAltoContraste -> "Invierno Brillante"
+                esEstacionClara -> "Verano Claro"
 
-                // 2. INVIERNO OSCURO (Antes Profundo) - Coincide con 'invierno-oscuro'
-                esPielOscura || (esPielMedia && datos.luminanciaPelo < 40f) -> "Invierno Oscuro"
+                // Invierno requiere alto contraste o profundidad total
+                diffPielPelo > 130f && datos.luminanciaPiel > 180f -> "Invierno Brillante"
+                esEstacionProfunda -> "Invierno Oscuro"
 
-                // 3. INVIERNO FRÍO
-                esMuyFrio && !esBajoContraste -> "Invierno Frío"
-
-                // 4. VERANO CLARO
-                esPielClara && datos.luminanciaPelo > 120f -> "Verano Claro"
-
-                // 5. VERANO FRÍO
-                !esBajoContraste -> "Verano Frío"
-
-                // 6. VERANO SUAVE
                 else -> "Verano Suave"
             }
         } else {
+            // === RAMA CÁLIDA ===
             when {
-                // 1. PRIMAVERA BRILLANTE
-                esAltoContraste -> "Primavera Brillante"
+                // Solo entras aquí si tus ojos son claros/medios
+                esEstacionClara -> "Primavera Clara"
 
-                // 2. OTOÑO OSCURO (Antes Profundo) - Coincide con 'otono-oscuro'
-                esPielOscura || (esPielMedia && datos.luminanciaPelo < 50f) -> "Otoño Oscuro"
+                // Primavera Brillante: Contraste alto, pero sin la "pesadez" de los ojos oscuros
+                !esPeloMuyProfundo && !esOjoOscuro && diffPielPelo > 115f -> "Primavera Brillante"
 
-                // 3. PRIMAVERA CLARA
-                esPielClara && datos.luminanciaPelo > 130f -> "Primavera Clara"
+                // OTOÑO OSCURO (Aquí caerás tú ahora)
+                // Tienes Ojos Oscuros (True) + Pelo < 140 (True) -> esEstacionProfunda = True.
+                // Eres Cálido -> Caes directo aquí.
+                esEstacionProfunda -> "Otoño Oscuro"
 
-                // 4. PRIMAVERA CÁLIDA
-                esMuyCalido && datos.luminanciaPiel > 140f -> "Primavera Cálida"
+                // Si no eres profundo, pero hay contraste
+                diffPielPelo > 60f -> "Otoño Verdadero"
 
-                // 5. OTOÑO CÁLIDO
-                esMuyCalido -> "Otoño Cálido"
-
-                // 6. OTOÑO SUAVE
                 else -> "Otoño Suave"
             }
         }
 
-        Log.e("AURA_DEBUG", "RESULTADO FINAL: $resultado")
+        // Logs para que veas por qué tomó la decisión
+        Log.d("AURA_DEBUG", "Rasgos: OjoOscuro=$esOjoOscuro | Pelo=${datos.luminanciaPelo} | Profundo=$esEstacionProfunda")
+
         return resultado
     }
 }

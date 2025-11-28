@@ -28,7 +28,7 @@ class LoginViewModel : ViewModel() {
 
     fun loginEmailPassword(email: String, pass: String) {
         if (email.isBlank() || pass.isBlank()) {
-            _estadoLogin.value = EstadoLogin.Error("Correo y contraseña no pueden estar vacíos.")
+            _estadoLogin.value = EstadoLogin.Error("Por favor, llena todos los campos.")
             return
         }
 

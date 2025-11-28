@@ -2,9 +2,20 @@ package com.example.aura.analisis_colorimetria
 
 import android.Manifest
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
+import android.graphics.Rect
+import android.graphics.YuvImage
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.Executors
+import java.nio.ByteBuffer
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.AspectRatio
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
@@ -90,7 +101,7 @@ fun PantallaAnalisisVivo(
     val faceDetectorOptions = remember {
     FaceDetectorOptions.Builder()
 
-        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+        .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
 
         .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
 
@@ -131,11 +142,9 @@ fun PantallaAnalisisVivo(
                     onAnalisis = { imageProxy ->
                         @androidx.annotation.OptIn(ExperimentalGetImage::class)
                         val mediaImage = imageProxy.image
+                        Log.v("Bitmap", "Frame recibido: ${imageProxy.width}x${imageProxy.height}")
                         if (mediaImage != null) {
-                            val image = InputImage.fromMediaImage(
-                                mediaImage,
-                                imageProxy.imageInfo.rotationDegrees
-                            )
+                            val image = InputImage.fromMediaImage(mediaImage, imageProxy.imageInfo.rotationDegrees)
                             faceDetector.process(image)
                                 .addOnSuccessListener { faces ->
                                     val face = faces.firstOrNull()
@@ -169,15 +178,24 @@ fun PantallaAnalisisVivo(
                                     if (esExito && face != null) {
                                         onMensajeGuiaActualizado(mensajeError)
                                         try {
-                                            val bitmap = imageProxyToBitmap(imageProxy)
-                                            onImagenCapturada(face, bitmap)
+                                            Log.d("Bitmap", "📸 Condiciones perfectas, iniciando conversión...")
+                                            val bitmap = imageProxy.convertirABitmapPropio()
+                                            if (bitmap != null) {
+                                                Log.d("Bitmap", "✅ Bitmap generado: ${bitmap.width}x${bitmap.height}")
+                                                onImagenCapturada(face, bitmap)
+                                            } else {
+                                                Log.e("Bitmap", "❌ El Bitmap llegó nulo")
+                                            }
+
                                         } catch (e: Exception) {
+                                            Log.e("Bitmap", "❌ Error fatal capturando", e)
                                             onMensajeGuiaActualizado("Error al capturar imagen")
                                         }
                                     }
                                     imageProxy.close()
                                 }
-                                .addOnFailureListener {
+                                .addOnFailureListener { e ->
+                                    Log.e("Bitmap", "❌ Error MLKit", e)
                                     onMensajeGuiaActualizado("Error del analizador")
                                     imageProxy.close()
                                 }
@@ -278,9 +296,7 @@ fun CameraPreview(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val cameraProviderFuture = remember { ProcessCameraProvider.getInstance(context) }
-
-    // --- ¡ARREGLO DE ROTACIÓN 1! ---
-    // Obtenemos la rotación actual de la pantalla
+    val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val view = LocalView.current
     val displayRotation = remember(view) { view.display.rotation }
 
@@ -294,23 +310,44 @@ fun CameraPreview(
             cameraProviderFuture.addListener({
                 val cameraProvider = cameraProviderFuture.get()
 
-                // --- ¡ARREGLO DE ROTACIÓN 2! ---
-                // Le decimos al Preview (lo que ves) que use la rotación de la pantalla
+                // 1. RESOLUCIÓN 1080P (Alta calidad, pero fluida)
+                val resolutionSelector = ResolutionSelector.Builder()
+                    .setResolutionStrategy(
+                        ResolutionStrategy(
+                            android.util.Size(1920, 1080),
+                            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                        )
+                    )
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .build()
+
+                // 2. Preview
                 val preview = Preview.Builder()
-                    .setTargetRotation(displayRotation) // <-- ¡AQUÍ!
+                    .setResolutionSelector(resolutionSelector)
+                    .setTargetRotation(displayRotation)
                     .build()
                     .also {
                         it.setSurfaceProvider(previewView.surfaceProvider)
                     }
 
-                // --- ¡ARREGLO DE ROTACIÓN 3! ---
-                // Le decimos al Analizador (lo que lee ML Kit) que también use la rotación
+                // 3. Control de FPS del Analizador
+                var ultimoAnalisis = 0L
+                val intervaloAnalisis = 250L // 100ms = 10 FPS de análisis (Suficiente para detectar rostro)
+
                 val imageAnalysis = ImageAnalysis.Builder()
-                    .setTargetRotation(displayRotation) // <-- ¡Y AQUÍ!
+                    .setResolutionSelector(resolutionSelector)
+                    .setTargetRotation(displayRotation)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
-                    .also {
-                        it.setAnalyzer(executor) { imageProxy ->
+                    .also { analysis ->
+                        analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                            val ahora = System.currentTimeMillis()
+                            // Si el sistema va muy rápido, saltamos cuadros para no trabar la UI
+                            if (ahora - ultimoAnalisis < intervaloAnalisis) {
+                                imageProxy.close()
+                                return@setAnalyzer
+                            }
+                            ultimoAnalisis = ahora
                             onAnalisis(imageProxy)
                         }
                     }
@@ -319,19 +356,29 @@ fun CameraPreview(
                     .requireLensFacing(CameraSelector.LENS_FACING_FRONT)
                     .build()
 
-                cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(
-                    lifecycleOwner,
-                    cameraSelector,
-                    preview,
-                    imageAnalysis
-                )
+                try {
+                    cameraProvider.unbindAll()
+                    cameraProvider.bindToLifecycle(
+                        lifecycleOwner,
+                        cameraSelector,
+                        preview,
+                        imageAnalysis
+                    )
+                } catch (e: Exception) {
+                    Log.e("CameraPreview", "Error bind", e)
+                }
             }, executor)
 
             previewView
         },
         modifier = modifier
     )
+    // CAMBIO 3: Matar el hilo cuando salimos de la pantalla
+    DisposableEffect(Unit) {
+        onDispose {
+            cameraExecutor.shutdown()
+        }
+    }
 }
 
 // --- FUNCIONES 'HELPER'
@@ -346,45 +393,64 @@ private fun esRostroCentrado(face: Face): Boolean {
 }
 
 // Analiza la luminancia (brillo) de la imagen
+// Analiza la luminancia DIRECTAMENTE del buffer para no trabar la cámara
 @androidx.annotation.OptIn(ExperimentalGetImage::class)
 private fun estaBienIluminado(imageProxy: ImageProxy): String {
-    val yBuffer = imageProxy.planes[0].buffer
-    val yData = ByteArray(yBuffer.remaining())
-    yBuffer.get(yData)
+    val plane = imageProxy.planes[0]
+    val buffer = plane.buffer
 
-    var luminanciaTotal = 0.0
-    val luminancias = DoubleArray(yData.size)
-    for (i in yData.indices) {
-        val luminancia = (yData[i].toInt() and 0xFF).toDouble()
-        luminancias[i] = luminancia
-        luminanciaTotal += luminancia
+    // NO creamos ByteArray ni arrays nuevos (Esto elimina el lag por Garbage Collection)
+
+    var sumLum = 0L
+    var count = 0
+
+    // Saltamos píxeles agresivamente para velocidad (1 de cada 20)
+    // Esto es suficiente para medir luz ambiental sin procesar millones de datos.
+    val step = 20
+
+    val width = imageProxy.width
+    val height = imageProxy.height
+    val pixelStride = plane.pixelStride
+    val rowStride = plane.rowStride
+
+    // Analizamos solo el centro (50% de la imagen) para ignorar esquinas oscuras
+    val marginX = width / 4
+    val marginY = height / 4
+
+    // Lectura directa de memoria
+    for (y in marginY until (height - marginY) step step) {
+        val rowOffset = y * rowStride
+        for (x in marginX until (width - marginX) step step) {
+            // Acceso directo al buffer (ByteBuffer)
+            val index = rowOffset + (x * pixelStride)
+
+            if (index < buffer.capacity()) {
+                // Convertimos byte a unsigned int (0-255)
+                val lum = buffer.get(index).toInt() and 0xFF
+                sumLum += lum
+                count++
+            }
+        }
     }
 
-    val luminanciaPromedio = luminanciaTotal / yData.size
+    if (count == 0) return "Analizando..."
 
-    // Aceptamos un promedio de brillo entre 50 y 200 (ajusta si es necesario)
-    var sumOfSquares = 0.0
-    for (luminancia in luminancias) {
-        val diff = luminancia - luminanciaPromedio
-        sumOfSquares += diff * diff
-    }
-    val varianza = sumOfSquares / yData.size
-    val stdDev = Math.sqrt(varianza) // Desviación Estándar
-    // --- REGLAS DE LUZ ---
-    // 1. ¿Está demasiado oscuro?
-    if (luminanciaPromedio < 30) {
-        return "Busca un lugar con más luz"
-    }
-    // 2. ¿Está demasiado brillante (saturado)?
-    if (luminanciaPromedio > 200) {
-        return "Evita la luz directa, es demasiado brillante"
-    }
-    // 3. ¿La luz es muy dispareja (contrastada)?
-    if (stdDev > 75) { // 60 es un umbral de "alto contraste", puedes ajustarlo
-        return "La luz no es uniforme. Evita las sombras."
+    val avgLum = sumLum / count.toDouble()
+
+    // --- REGLAS DE LUZ PERMISIVAS ---
+
+    // 1. Umbral Mínimo: Bajamos a 15.
+    // Las cámaras modernas ven bien en oscuridad. Si hay 15 de luz, podemos trabajar.
+    if (avgLum < 15) {
+        return "Muy oscuro, acércate a la luz"
     }
 
-    // ¡La luz es buena!
+    // 2. Umbral Máximo: Subimos a 240.
+    // Solo avisamos si está literalmente "quemada" (blanco puro).
+    if (avgLum > 240) {
+        return "Demasiada luz, evita el sol directo"
+    }
+
     return "OK"
 }
 private fun sonOjosAbiertos(face: Face): Boolean {
@@ -444,112 +510,120 @@ private fun estaEnOvalo(
 
     return "OK"
 }
-@androidx.annotation.OptIn(ExperimentalGetImage::class)
-private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap {
-    val image = imageProxy.image ?: throw IllegalStateException("Image is null")
+// CAMBIAMOS EL NOMBRE AQUÍ: de 'toBitmap' a 'convertirABitmapPropio'
+fun ImageProxy.convertirABitmapPropio(): Bitmap? {
+    val start = System.currentTimeMillis()
+    Log.d("AURA_CONVERTER", "🚀 Inicio conversión PROPIA (Fix Samsung)") // Nuevo Log
 
-    val startTime = System.currentTimeMillis()
-    Log.d("ImageConversion", "🔧 Iniciando conversión manual (Samsung-compatible)")
+    try {
+        // 1. Obtener datos crudos (Usando la función de corrección manual)
+        val nv21 = yuv420ThreePlanesToNV21(this.planes, this.width, this.height)
 
-    val width = imageProxy.width
-    val height = imageProxy.height
+        // 2. Compresión
+        val yuvImage = YuvImage(nv21, ImageFormat.NV21, this.width, this.height, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, this.width, this.height), 100, out)
+        val imageBytes = out.toByteArray()
 
-    // Obtener planos YUV
-    val yPlane = image.planes[0]
-    val uPlane = image.planes[1]
-    val vPlane = image.planes[2]
+        // 3. Decodificación
+        val bitmapRaw = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
+        if (bitmapRaw == null) return null
 
-    val yBuffer = yPlane.buffer
-    val uBuffer = uPlane.buffer
-    val vBuffer = vPlane.buffer
+        // --- 4. ROTACIÓN (EL PASO QUE FALTABA) ---
+        // Obtenemos la rotación real de la imagen (suele ser 270 o 90 en selfie)
+        val rotationDegrees = this.imageInfo.rotationDegrees
 
-    // Información de stride (para Samsung es diferente)
-    val yRowStride = yPlane.rowStride
-    val uvRowStride = uPlane.rowStride
-    val uvPixelStride = uPlane.pixelStride
+        val bitmapFinal = if (rotationDegrees != 0) {
+            val matrix = android.graphics.Matrix()
+            matrix.postRotate(rotationDegrees.toFloat())
 
-    Log.d("ImageConversion", "Dimensiones: ${width}x${height}")
-    Log.d("ImageConversion", "Y Row Stride: $yRowStride, Pixel Stride: ${yPlane.pixelStride}")
-    Log.d("ImageConversion", "UV Row Stride: $uvRowStride, Pixel Stride: $uvPixelStride")
-
-    // Crear bitmap de salida
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-
-    // Rebobinar buffers por seguridad
-    yBuffer.rewind()
-    uBuffer.rewind()
-    vBuffer.rewind()
-
-    // Convertir píxel por píxel
-    var pixelesConvertidos = 0
-
-    for (y in 0 until height) {
-        for (x in 0 until width) {
-            try {
-                // Índice en el plano Y (full resolution)
-                val yIndex = y * yRowStride + x
-
-                // Para YUV 4:2:0, los planos U y V están submuestreados 2x2
-                val uvRow = y / 2
-                val uvCol = x / 2
-                val uvIndex = uvRow * uvRowStride + uvCol * uvPixelStride
-
-                // Leer valores YUV
-                val yValue = (yBuffer.get(yIndex).toInt() and 0xFF)
-                val uValue = (uBuffer.get(uvIndex).toInt() and 0xFF) - 128
-                val vValue = (vBuffer.get(uvIndex).toInt() and 0xFF) - 128
-
-                // Conversión YUV → RGB usando fórmula ITU-R BT.601
-                // Esta es la fórmula estándar que usa Android
-                var r = (yValue + 1.370705f * vValue).roundToInt()
-                var g = (yValue - 0.337633f * uValue - 0.698001f * vValue).roundToInt()
-                var b = (yValue + 1.732446f * uValue).roundToInt()
-
-                // Clamp a rango válido [0, 255]
-                r = r.coerceIn(0, 255)
-                g = g.coerceIn(0, 255)
-                b = b.coerceIn(0, 255)
-
-                // Crear píxel ARGB (Alpha=255, opaco)
-                val pixel = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-
-                // Establecer en el bitmap
-                bitmap.setPixel(x, y, pixel)
-                pixelesConvertidos++
-
-            } catch (e: Exception) {
-                // Si hay error en un píxel, usar gris
-                Log.w("ImageConversion", "Error en píxel [$x,$y]: ${e.message}")
-                bitmap.setPixel(x, y, 0xFF808080.toInt()) // Gris
-            }
+            // Recreamos el bitmap rotado
+            Bitmap.createBitmap(
+                bitmapRaw,
+                0, 0,
+                bitmapRaw.width,
+                bitmapRaw.height,
+                matrix,
+                true
+            )
+        } else {
+            bitmapRaw
         }
+
+        // Diagnóstico (Ahora sí debe coincidir con la realidad)
+        /*
+        val cx = bitmapFinal.width / 2
+        val cy = bitmapFinal.height / 2
+        val pixel = bitmapFinal.getPixel(cx, cy)
+        val r = (pixel shr 16) and 0xFF
+        val g = (pixel shr 8) and 0xFF
+        val b = pixel and 0xFF
+        Log.d("AURA_CONVERTER", "✅ Conversión + Rotación ($rotationDegrees°). Centro: R=$r G=$g B=$b")
+        */
+
+        return bitmapFinal
+
+    } catch (e: Exception) {
+        Log.e("AURA_CONVERTER", "❌ Error fatal en conversión", e)
+        return null
     }
-
-    val elapsed = System.currentTimeMillis() - startTime
-    Log.d("ImageConversion", "✅ Conversión completada")
-    Log.d("ImageConversion", "   Píxeles procesados: $pixelesConvertidos de ${width * height}")
-    Log.d("ImageConversion", "   Tiempo: ${elapsed}ms")
-
-    // 🔍 LOG: Muestrea el centro para validar colores
-    val centerX = width / 2
-    val centerY = height / 2
-
-    Log.d("ImageConversion", "--- Muestra de píxeles del centro ---")
-    for (i in -1..1) {
-        for (j in -1..1) {
-            val x = centerX + i * 50
-            val y = centerY + j * 50
-            if (x in 0 until width && y in 0 until height) {
-                val pixel = bitmap.getPixel(x, y)
-                val r = android.graphics.Color.red(pixel)
-                val g = android.graphics.Color.green(pixel)
-                val b = android.graphics.Color.blue(pixel)
-                Log.d("ImageConversion", "  [$x,$y] RGB=($r,$g,$b)")
-            }
-        }
-    }
-
-    return bitmap
 }
 
+// Función auxiliar de limpieza (Sin cambios lógicos, solo funciona)
+// Reemplaza TU función 'yuv420ThreePlanesToNV21' (al final del archivo) por esta:
+private fun yuv420ThreePlanesToNV21(
+    planes: Array<ImageProxy.PlaneProxy>,
+    width: Int,
+    height: Int
+): ByteArray {
+    val imageSize = width * height
+    val out = ByteArray(imageSize + 2 * (imageSize / 4))
 
+    val yBuffer = planes[0].buffer
+    val uBuffer = planes[1].buffer
+    val vBuffer = planes[2].buffer
+
+    val rowStrideY = planes[0].rowStride
+    val rowStrideUV = planes[1].rowStride
+    val pixelStrideUV = planes[1].pixelStride
+
+    // 1. Copiar Y (Brillo) - Esto no cambia
+    var pos = 0
+    if (rowStrideY == width) {
+        yBuffer.get(out, 0, imageSize)
+        pos = imageSize
+    } else {
+        for (row in 0 until height) {
+            yBuffer.position(row * rowStrideY)
+            yBuffer.get(out, pos, width)
+            pos += width
+        }
+    }
+
+    // 2. Copiar UV (Color)
+    val uvHeight = height / 2
+    val uvWidth = width / 2
+
+    // Guardamos posiciones iniciales
+    val vStart = vBuffer.position()
+    val uStart = uBuffer.position()
+
+    for (row in 0 until uvHeight) {
+        val rowOffset = row * rowStrideUV
+        for (col in 0 until uvWidth) {
+            val pixelOffset = col * pixelStrideUV
+            val index = rowOffset + pixelOffset
+
+            // --- AQUÍ ESTÁ EL CAMBIO MÁGICO PARA SAMSUNG ---
+            // Tu código original tenía: V primero, luego U.
+            // Para arreglar la piel roja, invertimos el orden:
+
+            val vByte = vBuffer.get(vStart + index)
+            val uByte = uBuffer.get(uStart + index)
+
+            out[pos++] = vByte // V (Rojo/Cr) VA PRIMERO
+            out[pos++] = uByte // U (Azul/Cb) VA DESPUÉS
+        }
+    }
+    return out
+}

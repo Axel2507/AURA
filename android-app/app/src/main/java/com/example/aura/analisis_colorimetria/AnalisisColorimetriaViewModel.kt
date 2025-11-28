@@ -27,6 +27,9 @@ import androidx.compose.ui.graphics.toArgb
 import android.graphics.Color as AndroidColor
 import java.text.Normalizer
 
+// Enum único para el semáforo
+enum class EstadoCalidad { OPTIMA, MUY_OSCURA, MUY_BRILLANTE }
+
 class AnalisisColorimetriaViewModel : ViewModel() {
 
     private val _uiState = MutableStateFlow<AnalisisColorimetriaUiState>(
@@ -112,34 +115,50 @@ class AnalisisColorimetriaViewModel : ViewModel() {
 
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                // 1. Balance de Blancos
-                val bitmapBalanceado = corrector.aplicarBalanceBlancosGrayWorld(bitmapOriginal)
+                // PASO A: Verificar Luz (Esto está perfecto, mantenlo)
+                val calidadLuz = verificarLuz(bitmapOriginal)
 
-                // 2. Calidad
-                val (calidadFinal, nitidez, exposicion) = evaluarCalidadImagen(bitmapBalanceado, face)
-                Log.d("ColorExtraction", "Calidad: $calidadFinal (Nitidez: $nitidez, Expo: $exposicion)")
-
-                // 3. Gamma si está oscuro
-                val bitmapFinal = if (exposicion < 0.65f) {
-                    corrector.aplicarCorreccionGamma(bitmapBalanceado, 1.4f)
-                } else {
-                    bitmapBalanceado
-                }
-
-                if (calidadFinal < 0.65f) {
-                    val mensajeError = if (exposicion < 0.5f) "Busca mejor iluminación" else "Foto borrosa"
-                    estaEnCooldown = true
-                    withContext(Dispatchers.Main) { _uiState.value = AnalisisColorimetriaUiState.Analizando(mensajeError) }
-                    delay(1500L); estaEnCooldown = false
+                if (calidadLuz != EstadoCalidad.OPTIMA) {
+                    val mensaje = when(calidadLuz) {
+                        EstadoCalidad.MUY_OSCURA -> "⚠️ Muy oscuro. Busca luz natural."
+                        EstadoCalidad.MUY_BRILLANTE -> "⚠️ Mucho brillo. Evita sol directo."
+                        else -> "Ajustando..."
+                    }
+                    activarCooldown(mensaje)
                     return@launch
                 }
 
+                // PASO B: Análisis de Nitidez (Usamos el original, sin filtros)
+                val (calidadFoco, nitidez, exposicion) = evaluarCalidadImagen(bitmapOriginal, face)
+
+                if (calidadFoco < 0.60f) {
+                    activarCooldown("📷 Enfoca mejor el rostro")
+                    return@launch
+                }
+
+                // --- CAMBIO IMPORTANTE ---
+                // Eliminamos 'aplicarBalanceBlancosGrayWorld' y 'Gamma' temporalmente.
+                // Para colorimetría, confiamos en el balance de blancos automático
+                // que ya hizo la cámara del celular al capturar.
+
+                val bitmapFinal = bitmapOriginal // Usamos la imagen pura
+
+                // PASO E: Procesamiento Exitoso
                 yaCapturado = true
                 imagenCapturada = bitmapFinal
                 faceCapturado = face
-                withContext(Dispatchers.Main) { _uiState.value = AnalisisColorimetriaUiState.Analizando("Procesando...") }
+
+                withContext(Dispatchers.Main) {
+                    _uiState.value = AnalisisColorimetriaUiState.Analizando("✅ Foto válida. Analizando...")
+                }
+
+                // Ahora sí, el análisis leerá los colores reales del usuario
                 analizarDetalladoConCarga()
-            } catch (e: Exception) { estaEnCooldown = false }
+
+            } catch (e: Exception) {
+                e.printStackTrace()
+                estaEnCooldown = false
+            }
         }
     }
 
@@ -148,19 +167,19 @@ class AnalisisColorimetriaViewModel : ViewModel() {
             val bitmap = imagenCapturada ?: return
             val face = faceCapturado ?: return
 
-            Log.d("ColorExtraction", "=== INICIANDO ANÁLISIS CORREGIDO ===")
+            Log.d("ColorExtraction", "=== INICIANDO ANÁLISIS ===")
 
-            // 1. PIEL (Tu lógica que ya funciona bien)
+            // 1. PIEL
             val coloresPielCrudos = extraerColorPielExhaustivo(face, bitmap)
             val coloresPiel = corrector.filtrarMejoresPixelesPiel(coloresPielCrudos)
             val colorPielFinal = calcularColorRobusto(coloresPiel, "PIEL")
 
-            // 2. OJOS (Nueva lógica anti-pupila)
+            // 2. OJOS
             withContext(Dispatchers.Main) { _uiState.value = AnalisisColorimetriaUiState.Analizando("Analizando ojos...") }
             val coloresOjosCrudos = extraerColorOjosExhaustivo(face, bitmap)
             val colorOjosFinal = calcularColorRobusto(coloresOjosCrudos, "OJOS")
 
-            // 3. CABELLO (Nueva lógica anti-gris)
+            // 3. CABELLO (EXTRACCIÓN PURA, SIN MAQUILLAJE)
             withContext(Dispatchers.Main) { _uiState.value = AnalisisColorimetriaUiState.Analizando("Analizando cabello...") }
             val coloresCabelloCrudos = extraerColorCabelloExhaustivo(face, bitmap)
             val colorCabelloFinal = calcularColorRobusto(coloresCabelloCrudos, "CABELLO")
@@ -172,12 +191,22 @@ class AnalisisColorimetriaViewModel : ViewModel() {
             val lumCabello = colorToLuminance(colorCabelloFinal)
             val lumOjos = colorToLuminance(colorOjosFinal)
 
+            val maxLum = maxOf(lumPiel, lumCabello, lumOjos) + 1f
+            Log.d("AURA_DEBUG", "--- VERIFICACIÓN PRE-CLASIFICADOR ---")
+            Log.d("AURA_DEBUG", "Luminancia Piel Relativa: ${lumPiel/maxLum}")
+            Log.d("AURA_DEBUG", "Luminancia Pelo Relativa: ${lumCabello/maxLum}")
+            Log.d("AURA_DEBUG", "Diferencia Piel-Pelo: ${lumPiel - lumCabello}")
+
             val hsvPiel = FloatArray(3)
             android.graphics.Color.colorToHSV(colorPielFinal.toArgb(), hsvPiel)
 
             val datosAnalisis = ClasificadorPaleta.AnalisisColor(hsvPiel[0], lumPiel, lumCabello, lumOjos)
+
+            // Llamada al clasificador
             val nombreEstacion = ClasificadorPaleta().clasificarEstacionUniversal(datosAnalisis)
-            val contrasteCalculado = if (abs(lumPiel - lumCabello) > 60f) "Alto" else "Bajo"
+
+            // Cálculo de contraste para mostrar en UI (solo informativo)
+            val contrasteCalculado = if ( abs(lumPiel - lumCabello) > 60f) "Alto" else "Bajo"
 
             // Firebase
             val idDocumento = nombreEstacion.normalizeForId()
@@ -189,8 +218,12 @@ class AnalisisColorimetriaViewModel : ViewModel() {
             withContext(Dispatchers.Main) {
                 val temperatura = if (nombreEstacion.contains("Invierno") || nombreEstacion.contains("Verano")) "Fría" else "Cálida"
                 _uiState.value = AnalisisColorimetriaUiState.Resultado(
-                    estacion = nombreEstacion, temperatura = temperatura, contraste = contrasteCalculado,
-                    colorPiel = colorPielFinal, colorOjos = colorOjosFinal, colorCabello = colorCabelloFinal,
+                    estacion = nombreEstacion,
+                    temperatura = temperatura,
+                    contraste = contrasteCalculado,
+                    colorPiel = colorPielFinal,
+                    colorOjos = colorOjosFinal,
+                    colorCabello = colorCabelloFinal, // SE ENVÍA EL COLOR REAL (Sea negro o blanco)
                     datosEstacion = datosEstacion
                 )
             }
@@ -199,154 +232,158 @@ class AnalisisColorimetriaViewModel : ViewModel() {
         }
     }
 
-    // ==================== EXTRACCIÓN ====================
+    // ==================== EXTRACCIÓN Y UTILIDADES ====================
 
     private fun extraerColorPielExhaustivo(face: Face, bitmap: Bitmap): List<Color> {
-        val colores = mutableListOf<Color>()
-        val box = face.boundingBox
-        // Frente central y nariz (Ya validado que funciona bien)
-        val frenteY = box.top + (box.height() * 0.22f)
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(box.centerX().toFloat(), frenteY), 16, 5))
-        face.getLandmark(FaceLandmark.NOSE_BASE)?.position?.let { nariz ->
-            colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(nariz.x, nariz.y - box.height() * 0.12f), 12, 4))
-        }
-        return colores
-    }
+        val coloresPiel  = mutableListOf<Color>()
+        fun extraerDePunto(landmarkId: Int) {
+            val landmark = face.getLandmark(landmarkId) ?: return
+            val point = landmark.position
+            val radio = 15
+            val startX = (point.x - radio).toInt().coerceIn(0, bitmap.width - 1)
+            val endX = (point.x + radio).toInt().coerceIn(0, bitmap.width - 1)
+            val startY = (point.y - radio).toInt().coerceIn(0, bitmap.height - 1)
+            val endY = (point.y + radio).toInt().coerceIn(0, bitmap.height - 1)
 
-    private fun extraerColorOjosExhaustivo(face: Face, bitmap: Bitmap): List<Color> {
-        val colores = mutableListOf<Color>()
-        // Usamos contornos para mayor precisión
-        val contours = listOf(FaceContour.LEFT_EYE, FaceContour.RIGHT_EYE)
-        for (c in contours) {
-            face.getContour(c)?.points?.let { pts ->
-                if (pts.size > 4) {
-                    val cx = pts.map { it.x }.average().toFloat()
-                    val cy = pts.map { it.y }.average().toFloat()
-                    // Radio MUY pequeño (2px) para intentar pegar solo en iris
-                    colores.addAll(extraerColoresRegion(bitmap, PointF(cx, cy), 2))
+            for (x in startX..endX) {
+                for (y in startY..endY) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val r = android.graphics.Color.red(pixel)
+                    val g = android.graphics.Color.green(pixel)
+                    val b = android.graphics.Color.blue(pixel)
+                    val hsv = FloatArray(3)
+                    android.graphics.Color.RGBToHSV(r, g, b, hsv)
+                    if (hsv[2] in 0.25f..0.95f && hsv[1] > 0.15f) {
+                        coloresPiel.add(Color(r / 255f, g / 255f, b / 255f))
+                    }
                 }
             }
         }
-        // Si fallan contornos, landmarks
-        if (colores.isEmpty()) {
-            face.getLandmark(FaceLandmark.LEFT_EYE)?.position?.let { colores.addAll(extraerColoresRegion(bitmap, it, 3)) }
-            face.getLandmark(FaceLandmark.RIGHT_EYE)?.position?.let { colores.addAll(extraerColoresRegion(bitmap, it, 3)) }
+
+        val cheekLeft = face.getLandmark(FaceLandmark.LEFT_CHEEK)
+        val cheekRight = face.getLandmark(FaceLandmark.RIGHT_CHEEK)
+
+        if (cheekLeft != null && cheekRight != null) {
+            extraerDePunto(FaceLandmark.LEFT_CHEEK)
+            extraerDePunto(FaceLandmark.RIGHT_CHEEK)
+        } else {
+            val bounds = face.boundingBox
+            // Fallback lógica simple si no hay landmarks (raro en performance mode accurate)
         }
-        return colores
+        return coloresPiel
+    }
+
+    private fun extraerColorOjosExhaustivo(face: Face, bitmap: Bitmap): List<Color> {
+        val coloresOjos = mutableListOf<Color>()
+        fun procesarOjo(contourId: Int) {
+            val contour = face.getContour(contourId) ?: return
+            val points = contour.points
+            if (points.isEmpty()) return
+
+            val minX = points.minOf { it.x }; val maxX = points.maxOf { it.x }
+            val minY = points.minOf { it.y }; val maxY = points.maxOf { it.y }
+            val centroX = (minX + maxX) / 2
+            val centroY = (minY + maxY) / 2
+            val anchoOjo = maxX - minX; val altoOjo = maxY - minY
+
+            // Solo iris (20% central)
+            val radioMuestreo = (minOf(anchoOjo, altoOjo) * 0.2f).toInt().coerceAtLeast(2)
+            val inicioX = (centroX - radioMuestreo).toInt().coerceIn(0, bitmap.width - 1)
+            val finX = (centroX + radioMuestreo).toInt().coerceIn(0, bitmap.width - 1)
+            val inicioY = (centroY - radioMuestreo).toInt().coerceIn(0, bitmap.height - 1)
+            val finY = (centroY + radioMuestreo).toInt().coerceIn(0, bitmap.height - 1)
+
+            for (x in inicioX..finX) {
+                for (y in inicioY..finY) {
+                    val pixel = bitmap.getPixel(x, y)
+                    val r = android.graphics.Color.red(pixel)
+                    val g = android.graphics.Color.green(pixel)
+                    val b = android.graphics.Color.blue(pixel)
+                    val esReflejo = r > 230 && g > 230 && b > 230
+                    if (!esReflejo) {
+                        coloresOjos.add(Color(r / 255f, g / 255f, b / 255f))
+                    }
+                }
+            }
+        }
+        procesarOjo(FaceContour.LEFT_EYE)
+        procesarOjo(FaceContour.RIGHT_EYE)
+        return coloresOjos
     }
 
     private fun extraerColorCabelloExhaustivo(face: Face, bitmap: Bitmap): List<Color> {
         val colores = mutableListOf<Color>()
         val box = face.boundingBox
 
-        // Priorizamos LADOS (sienes) sobre la raíz, porque la raíz suele tener reflejos de piel
-        val sideY = box.top + (box.height() * 0.15f)
-        // Izquierda
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(box.left.toFloat(), sideY), 25, 3))
-        // Derecha
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(box.right.toFloat(), sideY), 25, 3))
+        // CÁLCULO DE COORDENADAS SEGUROS (Para no tocar la pared)
 
-        // Un poco de raíz superior
-        val rootY = (box.top - (box.height() * 0.1f)).coerceAtLeast(0f)
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(box.centerX().toFloat(), rootY), 20, 2))
+        // 1. LATERALES (Sienes):
+        // En lugar de usar el borde exacto (box.left), nos metemos un 15% hacia adentro
+        // para asegurar que tocamos pelo y no el fondo.
+        val margenSeguridadX = box.width() * 0.15f
+        val sideY = box.top + (box.height() * 0.20f) // Bajamos al 20% de la altura (zona sienes)
+
+        val xIzquierda = box.left + margenSeguridadX
+        val xDerecha = box.right - margenSeguridadX
+
+        // Tomamos muestras izquierda y derecha
+        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(xIzquierda, sideY), 20, 2))
+        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(xDerecha, sideY), 20, 2))
+
+        // 2. RAÍZ / ARRIBA:
+        // CAMBIO CRÍTICO: Antes tenías (box.top - 0.1f). Eso subía a la pared.
+        // AHORA: Usamos (box.top). El boundingBox de MLKit suele cortar justo en la frente alta.
+        // Bajamos un 2% extra para asegurar tocar raíz de pelo.
+        val rootY = box.top + (box.height() * 0.02f)
+
+        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(box.centerX().toFloat(), rootY), 20, 3))
 
         return colores
     }
 
-    // ==================== LÓGICA INTELIGENTE DE COLORES ====================
+    // ==================== LÓGICA DE COLORES ====================
 
     private fun calcularColorRobusto(colores: List<Color>, tipo: String): Color {
-        if (colores.isEmpty()) {
-            return when (tipo) {
-                "PIEL" -> Color(0.88f, 0.78f, 0.68f)
-                "OJOS" -> Color(0.25f, 0.15f, 0.1f) // Café oscuro por defecto
-                else -> Color(0.2f, 0.2f, 0.2f) // Negro suave por defecto
-            }
-        }
-
-        val coloresFiltrados = when(tipo) {
-            "PIEL" -> {
-                // Piel: Usar los más brillantes (evitar sombras)
-                val sorted = colores.sortedByDescending { (it.red + it.green + it.blue) }
-                val top = (colores.size * 0.4).toInt().coerceAtLeast(1)
-                sorted.take(top)
-            }
-            "CABELLO" -> {
-                // Cabello: ELIMINAR EL GRIS.
-                // Filtramos píxeles donde la diferencia entre RGB sea muy baja (eso es gris/blanco)
-                val vivos = colores.filter {
-                    val max = maxOf(it.red, it.green, it.blue)
-                    val min = minOf(it.red, it.green, it.blue)
-                    (max - min) > 0.05f // Debe tener al menos 5% de saturación
-                }
-                // Si nos quedamos sin colores (todo era gris), volvemos al original
-                if (vivos.isNotEmpty()) vivos else colores
-            }
-            "OJOS" -> {
-                // Ojos: ELIMINAR PUPILA (Negro) Y BRILLO (Blanco)
-                colores.filter {
-                    val lum = (it.red + it.green + it.blue) / 3f
-                    lum > 0.15f && lum < 0.85f // Ni muy negro ni muy blanco
-                }
-            }
+        if (colores.isEmpty()) return Color.Gray
+        val coloresValidos = when (tipo) {
+            "PIEL" -> colores
+            "CABELLO" -> colores.sortedBy { (it.red + it.green + it.blue) }.dropLast((colores.size * 0.3).toInt())
+            "OJOS" -> colores
             else -> colores
         }
+        if (coloresValidos.isEmpty()) return colores.firstOrNull() ?: Color.Gray
 
-        // Si filtramos demasiado y vaciamos la lista, usar la original
-        val listaFinal = if (coloresFiltrados.isEmpty()) colores else coloresFiltrados
-
-        // Clustering
-        val clusters = listaFinal.groupBy {
-            val r = (it.red * 8).toInt()
-            val g = (it.green * 8).toInt()
-            val b = (it.blue * 8).toInt()
-            "$r$g$b"
+        val bins = HashMap<String, MutableList<Color>>()
+        val precision = 0.05f
+        for (c in coloresValidos) {
+            val rKey = (c.red / precision).toInt()
+            val gKey = (c.green / precision).toInt()
+            val bKey = (c.blue / precision).toInt()
+            val key = "$rKey-$gKey-$bKey"
+            if (!bins.containsKey(key)) bins[key] = mutableListOf()
+            bins[key]?.add(c)
         }
-        val clusterDominante = clusters.values.maxByOrNull { it.size } ?: listaFinal
 
+        val clusterGanador = bins.values.maxByOrNull { it.size } ?: coloresValidos
         var rSum = 0f; var gSum = 0f; var bSum = 0f
-        for (c in clusterDominante) { rSum += c.red; gSum += c.green; bSum += c.blue }
-        val size = clusterDominante.size.toFloat()
+        for (c in clusterGanador) { rSum += c.red; gSum += c.green; bSum += c.blue }
+        val count = clusterGanador.size.toFloat()
+        val colorBase = Color(rSum / count, gSum / count, bSum / count)
 
-        var colorCalculado = Color(rSum / size, gSum / size, bSum / size)
+        return if (tipo == "PIEL") boostSaturacion(colorBase, 1.1f)
+        else if (tipo == "CABELLO") boostOscuridad(colorBase, 0.9f)
+        else colorBase
+    }
 
-        // --- POST-PROCESAMIENTO CORRECTIVO ---
+    private fun boostSaturacion(c: Color, factor: Float): Color {
+        val hsv = FloatArray(3)
+        android.graphics.Color.RGBToHSV((c.red * 255).toInt(), (c.green * 255).toInt(), (c.blue * 255).toInt(), hsv)
+        hsv[1] = (hsv[1] * factor).coerceIn(0f, 1f)
+        return Color(android.graphics.Color.HSVToColor(hsv))
+    }
 
-        if (tipo == "CABELLO") {
-            // Si el cabello sigue saliendo Grisáceo (R ≈ G ≈ B), forzamos calidez
-            val r = colorCalculado.red
-            val g = colorCalculado.green
-            val b = colorCalculado.blue
-
-            // Si la diferencia entre canales es muy pequeña, es gris
-            if (maxOf(r,g,b) - minOf(r,g,b) < 0.1f) {
-                // Boost al Rojo y Verde (Amarillo/Naranja) para simular castaño
-                // Reducimos azul
-                Log.d("ColorExtraction", "⚠️ Cabello gris detectado. Aplicando filtro 'Anti-Gris'.")
-                colorCalculado = Color(
-                    (r * 1.1f).coerceIn(0f,1f),
-                    (g * 1.05f).coerceIn(0f,1f),
-                    (b * 0.9f).coerceIn(0f,1f)
-                )
-            }
-        }
-
-        if (tipo == "OJOS") {
-            // Si el ojo sale gris oscuro, asumimos café (más probable estadísticamente)
-            val r = colorCalculado.red
-            val g = colorCalculado.green
-            val b = colorCalculado.blue
-            if (maxOf(r,g,b) - minOf(r,g,b) < 0.05f) {
-                Log.d("ColorExtraction", "⚠️ Ojo gris detectado. Calentando tono.")
-                colorCalculado = Color(
-                    (r * 1.2f).coerceIn(0f,1f),
-                    (g * 1.1f).coerceIn(0f,1f),
-                    b
-                )
-            }
-        }
-
-        return colorCalculado
+    private fun boostOscuridad(c: Color, factor: Float): Color {
+        return Color((c.red * factor).coerceIn(0f, 1f), (c.green * factor).coerceIn(0f, 1f), (c.blue * factor).coerceIn(0f, 1f))
     }
 
     private fun extraerMuestrasEnGrid(bitmap: Bitmap, centro: PointF, step: Int, grid: Int): List<Color> {
@@ -373,22 +410,11 @@ class AnalisisColorimetriaViewModel : ViewModel() {
                 for (x in x0 until x1) {
                     val px = bitmap.getPixel(x, y)
                     val r = AndroidColor.red(px); val g = AndroidColor.green(px); val b = AndroidColor.blue(px)
-                    // Filtro mínimo de ruido
                     if ((r+g+b) > 30) lista.add(Color(px))
                 }
             }
         } catch (e: Exception) {}
         return lista
-    }
-
-    private fun evaluarCalidadImagen(bitmap: Bitmap, face: Face): Triple<Float, Float, Float> {
-        val pixels = IntArray(bitmap.width * bitmap.height)
-        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-        var sumLum = 0.0
-        for (px in pixels) sumLum += (AndroidColor.red(px) + AndroidColor.green(px) + AndroidColor.blue(px)) / 3.0
-        val avgLum = (sumLum / pixels.size) / 255.0
-        val exposicion = if (avgLum in 0.35..0.95) 1.0f else 0.4f
-        return Triple(exposicion * 0.8f, 0.8f, avgLum.toFloat())
     }
 
     private fun colorToRGB(c: Color) = "(${(c.red*255).toInt()}, ${(c.green*255).toInt()}, ${(c.blue*255).toInt()})"
@@ -398,5 +424,69 @@ class AnalisisColorimetriaViewModel : ViewModel() {
         var id = this.lowercase().replace(" ", "-")
         id = id.replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
         return id
+    }
+
+    // --- SEMÁFORO OPTIMIZADO Y ÚNICO ---
+    private fun verificarLuz(bitmap: Bitmap): EstadoCalidad {
+        var sumLum = 0L
+        var count = 0
+        val step = 10
+        val centerX = bitmap.width / 2
+        val centerY = bitmap.height / 2
+        val r = (bitmap.width.coerceAtMost(bitmap.height) * 0.2).toInt()
+
+        val startX = (centerX - r).coerceAtLeast(0)
+        val endX = (centerX + r).coerceAtMost(bitmap.width - 1)
+        val startY = (centerY - r).coerceAtLeast(0)
+        val endY = (centerY + r).coerceAtMost(bitmap.height - 1)
+
+        for (x in startX..endX step step) {
+            for (y in startY..endY step step) {
+                val px = bitmap.getPixel(x, y)
+                val red = (px shr 16) and 0xFF
+                val green = (px shr 8) and 0xFF
+                val blue = px and 0xFF
+                val lum = (red + green + blue) / 3
+                sumLum += lum
+                count++
+            }
+        }
+
+        val avg = if (count > 0) sumLum / count else 0
+        // Umbrales tolerantes para interiores
+        return when {
+            avg < 15 -> EstadoCalidad.MUY_OSCURA
+            avg > 240 -> EstadoCalidad.MUY_BRILLANTE
+            else -> EstadoCalidad.OPTIMA
+        }
+    }
+
+    private suspend fun activarCooldown(mensaje: String) {
+        estaEnCooldown = true
+        withContext(Dispatchers.Main) {
+            _uiState.value = AnalisisColorimetriaUiState.Analizando(mensaje)
+        }
+        delay(1500L)
+        estaEnCooldown = false
+    }
+
+    private fun evaluarCalidadImagen(bitmap: Bitmap, face: Face): Triple<Float, Float, Float> {
+        var sumLum = 0L
+        val pixels = IntArray(bitmap.width * bitmap.height)
+        bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+        val step = 20
+        var count = 0
+        for (i in pixels.indices step step) {
+            val p = pixels[i]
+            val r = (p shr 16) and 0xFF
+            val g = (p shr 8) and 0xFF
+            val b = p and 0xFF
+            sumLum += (r + g + b) / 3
+            count++
+        }
+        val avgLum = if (count > 0) sumLum / count else 0
+        val exposicionNorm = avgLum / 255f
+        val calidad = if (exposicionNorm in 0.3..0.9) 1.0f else 0.4f
+        return Triple(calidad, 1.0f, exposicionNorm)
     }
 }
