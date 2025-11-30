@@ -28,9 +28,11 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.example.aura.analisis_colorimetria.AnalisisColorimetriaScreen
+import com.example.aura.analisis_cuerpo.AnalisisCorporalViewModel
 import com.example.aura.analisis_colorimetria.ResultadoColorScreen
 import com.example.aura.AuraSnackbar
 import com.example.aura.TipoMensaje
+import com.example.aura.analisis_cuerpo.screens.AnalisisCorporalScreen
 import com.example.aura.crear_usuario.CrearUsuarioScreen
 import com.example.aura.crear_usuario.EstadoLogin
 import com.example.aura.crear_usuario.EstadoRegistro
@@ -48,6 +50,7 @@ import com.example.aura.ui.theme.AURATheme
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
@@ -402,8 +405,14 @@ class MainActivity : ComponentActivity() {
                         composable(Rutas.Historial.ruta) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Historial") }
                         }
+                        // --- ANÁLISIS CORPORAL (Integrado) ---
                         composable(Rutas.AnalisisB.ruta) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Análisis Corporal") }
+                            val viewModelCorporal: AnalisisCorporalViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+
+                            AnalisisCorporalScreen(
+                                viewModel = viewModelCorporal,
+                                onBackClick = { navController.popBackStack() }
+                            )
                         }
                     }
                 }

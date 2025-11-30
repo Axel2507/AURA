@@ -1,6 +1,6 @@
-package com.example.aura.features.analisiscorporal.data
+package com.example.aura.analisis_cuerpo.logic
 
-import com.example.aura.features.analisiscorporal.domain.model.Proporciones
+import com.example.aura.analisis_cuerpo.logic.Proporciones
 import com.google.mediapipe.tasks.components.containers.NormalizedLandmark
 import com.google.mlkit.vision.pose.Pose
 import com.google.mlkit.vision.pose.PoseLandmark

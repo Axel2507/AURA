@@ -41,6 +41,7 @@ fun HomeScreen(
 ) {
     val userData by viewModel.userData.collectAsState()
     val analisisColor by viewModel.analisisColorimetria.collectAsState()
+    val analisisCorporal by viewModel.analisisCorporal.collectAsState()
     var selectedItem by remember { mutableIntStateOf(0) }
 
     // Lista de ítems del menú inferior
@@ -154,11 +155,15 @@ fun HomeScreen(
                     }
                     item {
                         AnalisisCard(
-                            titulo = "Análisis Corporal",
-                            subtitulo = "Tipo de Cuerpo",
-                            fecha = "Descubre tu silueta",
+                            titulo = analisisCorporal.titulo,      // Antes decía: "Análisis Corporal"
+                            subtitulo = analisisCorporal.subtitulo, // Antes decía: "Tipo de Cuerpo"
+                            fecha = analisisCorporal.fecha,         // Antes decía: "Descubre tu silueta"
                             icono = Icons.Default.Person,
-                            onClick = { onNavigateToCorporal() }
+                            onClick = {
+                                // Aquí decides: Si quieres ir al resultado o hacer un nuevo análisis.
+                                // Por ahora te dejo que vaya a corporal siempre, pero ya mostrará el dato.
+                                onNavigateToCorporal()
+                            }
                         )
                     }
                 }
@@ -186,13 +191,15 @@ fun HomeScreen(
                                 )
                             }
                             item {
-                                AnalisisCard(
-                                    titulo = "Análisis Corporal",
-                                    subtitulo = "Tipo de Cuerpo",
-                                    fecha = "Descubre tu silueta",
-                                    icono = Icons.Default.Person,
-                                    onClick = { onNavigateToCorporal() }
-                                )
+
+                                    // --- TARJETA CORPORAL CORREGIDA ---
+                                    AnalisisCard(
+                                        titulo = analisisCorporal.titulo,       // Usamos la variable
+                                        subtitulo = analisisCorporal.subtitulo, // Usamos la variable
+                                        fecha = analisisCorporal.fecha,         // Usamos la variable
+                                        icono = Icons.Default.Person,
+                                        onClick = { onNavigateToCorporal() }
+                                    )
                             }
                         }
                     }

@@ -1,4 +1,4 @@
-package com.example.aura.features.analisiscorporal.ui.screens
+package com.example.aura.analisis_cuerpo.screens
 
 import android.graphics.Bitmap
 import androidx.compose.foundation.Image
@@ -21,8 +21,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.text.isNotBlank
-import kotlin.text.toFloatOrNull
 
 private val BotonGradient = Brush.horizontalGradient(
     colors = listOf(Color(0xFFFF4081), Color(0xFF9C27B0), Color(0xFF00BCD4))
@@ -33,7 +31,8 @@ fun CinturaScreen(
     foto: Bitmap,
     valor: String,
     onValorChange: (String) -> Unit,
-    onCalcular: () -> Unit
+    onCalcular: () -> Unit,
+    onBackClick: () -> Unit
 ) {
     val isValid = valor.isNotBlank() && valor.toFloatOrNull() != null
 

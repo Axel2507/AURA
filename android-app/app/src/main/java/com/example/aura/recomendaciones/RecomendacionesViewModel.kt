@@ -133,7 +133,7 @@ class RecomendacionesViewModel : ViewModel() {
         val currentUser = auth.currentUser
         if (currentUser == null) return // Seguridad básica
 
-        Log.d(TAG, "❤️ Guardando en favoritos: ${prenda.nombre}")
+        Log.d(TAG, " Guardando en favoritos: ${prenda.nombre}")
 
         // Creamos el mapa de datos a guardar
         val favoritoData = hashMapOf(

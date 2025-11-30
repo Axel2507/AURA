@@ -72,16 +72,13 @@ dependencies {
     implementation("com.google.firebase:firebase-auth")
     implementation("com.google.firebase:firebase-firestore")
     implementation("com.google.firebase:firebase-storage")
-    implementation("androidx.navigation:navigation-compose:2.7.7")
     implementation("com.google.android.gms:play-services-auth:21.2.0")
     implementation("androidx.navigation:navigation-compose:2.8.0-beta02")
     implementation("androidx.compose.material3:material3-window-size-class")
     implementation("com.google.accompanist:accompanist-flowlayout:0.32.0")
     implementation("com.google.firebase:firebase-functions")
     implementation("io.coil-kt:coil-compose:2.5.0")
-    implementation("io.coil-kt:coil-compose:2.5.0")
     implementation("io.coil-kt:coil-gif:2.5.0")
-    implementation("com.google.android.gms:play-services-auth:20.7.0")
     //corporal
     // --- Para ML Kit Pose Detection (modo 2D) ---
     implementation("com.google.mlkit:pose-detection:18.0.0-beta3")

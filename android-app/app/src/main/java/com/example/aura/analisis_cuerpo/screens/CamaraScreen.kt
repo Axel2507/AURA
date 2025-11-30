@@ -1,7 +1,15 @@
-package com.example.aura.features.analisiscorporal.ui.screens
+package com.example.aura.analisis_cuerpo.screens
 
-import android.graphics.*
-import androidx.camera.core.*
+import android.graphics.Bitmap
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.YuvImage
+import android.util.Log
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
@@ -9,7 +17,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cached
-import androidx.compose.material3.*
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -18,53 +29,83 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.example.aura.features.analisiscorporal.domain.mediapipe.PoseLandmarkerHelper
-import com.example.aura.features.analisiscorporal.domain.model.Proporciones
+import com.example.aura.analisis_cuerpo.logic.PoseAnalyzer
+import com.example.aura.analisis_cuerpo.logic.BodyShapeFeatures
+import com.example.aura.analisis_cuerpo.logic.PoseLandmarkerHelper
+import com.example.aura.analisis_cuerpo.logic.SegmentacionBodyBox
+import com.example.aura.analisis_cuerpo.logic.SegmentacionHelper
+import com.example.aura.analisis_cuerpo.logic.Proporciones
 import com.google.mediapipe.framework.image.BitmapImageBuilder
 import com.google.mediapipe.tasks.core.BaseOptions
 import com.google.mediapipe.tasks.vision.core.RunningMode
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarker
 import com.google.mediapipe.tasks.vision.poselandmarker.PoseLandmarkerResult
+import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.concurrent.Executors
 import kotlin.math.min
 import kotlin.math.sqrt
+import android.graphics.BitmapFactory
+import java.io.InputStream
 
 @Composable
 fun CamaraScreen3D(
     onFotoCapturada: (Bitmap) -> Unit,
-    onMedidasDetectadas: (Proporciones) -> Unit = {}
+    onMedidasDetectadas: (Proporciones) -> Unit = {},
+    onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
+    val scope = rememberCoroutineScope()
 
-    // Reusar helper para mediciones puntuales (modo IMAGE)
+    // Helper de pose (modo IMAGE para el frame final)
     val poseHelper = remember { PoseLandmarkerHelper(context) }
 
-    // --------- Cargar modelo (desde assets) ----------
-    fun loadModel(): ByteArray {
+    // Helper de segmentación (selfie_segmenter)
+    val segmentacionHelper = remember { SegmentacionHelper(context) }
+
+    // Últimas medidas de silueta (para debug / overlay en UI)
+    var lastShapeFeatures by remember { mutableStateOf<BodyShapeFeatures?>(null) }
+
+    // --------- Cargar modelo pose_landmarker_full.task ----------
+
+    fun loadModelBytes(): ByteArray {
         val am = context.assets
         val candidates = listOf(
             "pose_landmarker_full.task/pose_landmarker_full.task",
             "pose_landmarker_full.task"
         )
         for (p in candidates) {
-            try { am.open(p).use { return it.readBytes() } } catch (_: Throwable) {}
+            try {
+                am.open(p).use { return it.readBytes() }
+            } catch (_: Throwable) {
+            }
         }
         throw IllegalStateException("No se encontró pose_landmarker_full.task en assets.")
     }
 
     val baseOptions = remember {
-        val bytes = loadModel()
-        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
-        buf.put(bytes); buf.rewind()
+        val bytes = loadModelBytes()
+        val buf = ByteBuffer
+            .allocateDirect(bytes.size)
+            .order(ByteOrder.nativeOrder())
+        buf.put(bytes)
+        buf.rewind()
         BaseOptions.builder().setModelAssetBuffer(buf).build()
     }
 
-    // --------- Landmarkers (LIVE + IMAGE) ----------
-    var lastResult by remember { mutableStateOf<PoseLandmarkerResult?>(null) }
+    // --------- Holder thread-safe para el último resultado LIVE ----------
+
+    class PoseResultHolder {
+        @Volatile
+        var lastResult: PoseLandmarkerResult? = null
+    }
+
+    val lastResultHolder = remember { PoseResultHolder() }
+
+    // --------- Landmarkers (LIVE + IMAGE para referencias) ----------
 
     val landmarkerLive = remember {
         PoseLandmarker.createFromOptions(
@@ -75,7 +116,10 @@ fun CamaraScreen3D(
                 .setMinPoseDetectionConfidence(0.5f)
                 .setMinPosePresenceConfidence(0.5f)
                 .setMinTrackingConfidence(0.5f)
-                .setResultListener { r, _ -> lastResult = r }
+                .setResultListener { r, _ ->
+                    // Sólo actualizamos el holder, sin tocar estado Compose aquí
+                    lastResultHolder.lastResult = r
+                }
                 .build()
         )
     }
@@ -93,12 +137,16 @@ fun CamaraScreen3D(
     }
 
     // --------- Referencias de pose (assets/poses_referencia) ----------
+
     data class PoseRef(val name: String, val embedding: FloatArray)
+
     val referencias by produceState(initialValue = emptyList<PoseRef>(), landmarkerImage) {
         val out = mutableListOf<PoseRef>()
         try {
             val files = context.assets.list("poses_referencia")?.filter {
-                it.endsWith(".png", true) || it.endsWith(".jpg", true) || it.endsWith(".jpeg", true)
+                it.endsWith(".png", true) ||
+                        it.endsWith(".jpg", true) ||
+                        it.endsWith(".jpeg", true)
             } ?: emptyList()
 
             files.forEach { fn ->
@@ -107,35 +155,40 @@ fun CamaraScreen3D(
                     val res = landmarkerImage.detect(BitmapImageBuilder(bmp).build())
                     val lm = res.landmarks().firstOrNull() ?: return@forEach
                     if (lm.isNotEmpty()) {
-                        val emb = landmarksToEmbedding(lm.map { Triple(it.x(), it.y(), it.z()) })
+                        val emb = landmarksToEmbedding(
+                            lm.map { Triple(it.x(), it.y(), it.z()) }
+                        )
                         out += PoseRef(fn.substringBeforeLast('.'), emb)
                     }
                 }
             }
-        } catch (_: Throwable) {}
+        } catch (_: Throwable) {
+        }
         value = out
     }
 
     // --------- CameraX ----------
+
     val cameraProvider = remember { ProcessCameraProvider.getInstance(context).get() }
     val previewView = remember { PreviewView(context) }
-    val preview = remember { Preview.Builder().build().apply { setSurfaceProvider(previewView.surfaceProvider) } }
+    val preview = remember {
+        Preview.Builder().build().apply { setSurfaceProvider(previewView.surfaceProvider) }
+    }
     var cameraSelector by remember { mutableStateOf(CameraSelector.DEFAULT_BACK_CAMERA) }
 
-    // --------- Estado de similitud y disparo ----------
+    // --------- Estado de similitud y disparo automático (UI) ----------
+
     var bestName by remember { mutableStateOf<String?>(null) }
     var bestScore by remember { mutableStateOf(0f) }
     var holdMs by remember { mutableStateOf(0L) }
     var lastHoldStart by remember { mutableStateOf<Long?>(null) }
 
-    // Navegación segura
     var navigating by remember { mutableStateOf(false) }
     var pendingBmp by remember { mutableStateOf<Bitmap?>(null) }
 
-    val threshold = 0.85f
-    val neededMs = 2_000L
+    val threshold = 0.85f       // % de similitud con la pose guía
+    val neededMs = 2_000L       // tiempo sosteniendo la pose
 
-    // Mantén una referencia para poder clearAnalyzer()
     val analyzer = remember(landmarkerLive, referencias) {
         ImageAnalysis.Builder()
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
@@ -143,80 +196,103 @@ fun CamaraScreen3D(
             .build()
     }
 
-    // Analizador
+    // Analizador en background (live stream)
     LaunchedEffect(analyzer, referencias) {
-        analyzer.setAnalyzer(Executors.newSingleThreadExecutor()) { proxy ->
+        val executor = Executors.newSingleThreadExecutor()
+        val refsSnapshot = referencias // lista normal, segura para usar en el hilo del analizador
+
+        analyzer.setAnalyzer(executor) { proxy ->
             try {
-                if (navigating) { proxy.close(); return@setAnalyzer }
+                val frame = proxy.toBitmapYuv() ?: run {
+                    proxy.close(); return@setAnalyzer
+                }
 
-                val frame = proxy.toBitmapYuv() ?: run { proxy.close(); return@setAnalyzer }
-
-                // stream en vivo a MediaPipe
+                // Detectamos pose en tiempo real
                 landmarkerLive.detectAsync(
                     BitmapImageBuilder(frame).build(),
                     System.currentTimeMillis()
                 )
 
-                val lm = lastResult?.landmarks()?.firstOrNull()
-                if (!referencias.isNullOrEmpty() && lm != null && lm.isNotEmpty()) {
-                    val embLive = landmarksToEmbedding(lm.map { Triple(it.x(), it.y(), it.z()) })
+                val lm = lastResultHolder.lastResult?.landmarks()?.firstOrNull()
+                if (!refsSnapshot.isNullOrEmpty() && lm != null && lm.isNotEmpty()) {
+                    val embLive = landmarksToEmbedding(
+                        lm.map { Triple(it.x(), it.y(), it.z()) }
+                    )
 
-                    var localBest = 0f; var localName: String? = null
-                    referencias.forEach { ref ->
+                    var localBest = 0f
+                    var localName: String? = null
+                    refsSnapshot.forEach { ref ->
                         val s = similarity(embLive, ref.embedding)
-                        if (s > localBest) { localBest = s; localName = ref.name }
+                        if (s > localBest) {
+                            localBest = s
+                            localName = ref.name
+                        }
                     }
-                    bestScore = localBest
-                    bestName = localName
 
                     val now = System.currentTimeMillis()
-                    if (bestScore >= threshold) {
-                        if (lastHoldStart == null) lastHoldStart = now
-                        holdMs = now - (lastHoldStart ?: now)
 
-                        if (!navigating && holdMs >= neededMs) {
-                            // Señalamos salida y guardamos el frame
-                            navigating = true
-                            pendingBmp = frame
+                    // Actualizamos estado y lógica de disparo en el hilo principal
+                    scope.launch {
+                        if (navigating) return@launch
 
-                            // Parar cámara/analizador en Main
-                            previewView.post {
+                        bestScore = localBest
+                        bestName = localName
+
+                        if (localBest >= threshold) {
+                            if (lastHoldStart == null) lastHoldStart = now
+                            holdMs = now - (lastHoldStart ?: now)
+
+                            if (holdMs >= neededMs) {
+                                // Disparo "virtual" con el frame actual
+                                navigating = true
+                                pendingBmp = frame
+
                                 runCatching { analyzer.clearAnalyzer() }
                                 runCatching { cameraProvider.unbindAll() }
                                 runCatching { landmarkerLive.close() }
                             }
+                        } else {
+                            lastHoldStart = null
+                            holdMs = 0L
                         }
-                    } else {
+                    }
+                } else {
+                    scope.launch {
+                        bestScore = 0f
+                        bestName = null
                         lastHoldStart = null
                         holdMs = 0L
                     }
-                } else {
-                    bestScore = 0f
-                    bestName = null
-                    lastHoldStart = null
-                    holdMs = 0L
                 }
             } catch (_: Throwable) {
-                // silencia errores del hilo de análisis
             } finally {
                 proxy.close()
             }
         }
     }
 
-    // Bind / Unbind
+    // Bind / Unbind cámara
     DisposableEffect(cameraSelector) {
         cameraProvider.unbindAll()
         cameraProvider.bindToLifecycle(lifecycle, cameraSelector, preview, analyzer)
         onDispose {
             runCatching { analyzer.clearAnalyzer() }
             runCatching { cameraProvider.unbindAll() }
+        }
+    }
+
+    // Cierre de helpers al salir de esta pantalla
+    DisposableEffect(Unit) {
+        onDispose {
             runCatching { landmarkerLive.close() }
+            runCatching { landmarkerImage.close() }
             runCatching { poseHelper.close() }
+            runCatching { segmentacionHelper.close() }
         }
     }
 
     // --------- UI ----------
+
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
 
@@ -235,9 +311,22 @@ fun CamaraScreen3D(
             if (bestScore >= threshold) {
                 LinearProgressIndicator(
                     progress = { min(1f, holdMs.toFloat() / neededMs.toFloat()) },
-                    modifier = Modifier.fillMaxWidth(0.8f).height(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth(0.8f)
+                        .height(6.dp),
                     trackColor = Color.DarkGray,
                     color = Color(0xFF00E676)
+                )
+            }
+
+            // Overlay de debug con las medidas de silueta (0–100%)
+            lastShapeFeatures?.let { f ->
+                Text(
+                    text = "H:${(f.shouldersWidthRatio * 100).toInt()}  " +
+                            "C:${(f.waistWidthRatio * 100).toInt()}  " +
+                            "Ca:${(f.hipsWidthRatio * 100).toInt()}  " +
+                            "Mu:${(f.thighsWidthRatio * 100).toInt()}",
+                    color = Color.LightGray
                 )
             }
         }
@@ -256,29 +345,92 @@ fun CamaraScreen3D(
                 .size(56.dp)
                 .background(Color.Black.copy(alpha = 0.5f), CircleShape)
         ) {
-            Icon(Icons.Default.Cached, contentDescription = "Cambiar cámara", tint = Color.White)
+            Icon(
+                imageVector = Icons.Default.Cached,
+                contentDescription = "Cambiar cámara",
+                tint = Color.White
+            )
         }
     }
 
-    // --------- Navegación segura (Main) ----------
+    // --------- Navegación segura + SEGMENTACIÓN + POSE ESTÁTICA ----------
+
     LaunchedEffect(navigating, pendingBmp) {
         if (navigating && pendingBmp != null) {
             val bmp = pendingBmp!!
 
-            // 🔹 CAMBIO MÍNIMO: usar helper que devuelve Proporciones?
-            runCatching {
-                val p: Proporciones? = poseHelper.analyzeImage(bmp)
+            // 1) Segmentación + medición de silueta + recorte del cuerpo
+            val fromSegmentation: Proporciones? = try {
+                val features = segmentacionHelper.estimateBodyFeatures(bmp)
+                lastShapeFeatures = features   // para overlay en UI
+
+                features?.let {
+                    Log.d(
+                        "CamaraScreen3D",
+                        "BodyShape -> shoulders=${it.shouldersWidthRatio}, " +
+                                "waist=${it.waistWidthRatio}, " +
+                                "hips=${it.hipsWidthRatio}, " +
+                                "thighs=${it.thighsWidthRatio}"
+                    )
+                }
+
+                val bmpForPose = if (features?.box != null) {
+                    bmp.cropToBox(features.box)
+                } else {
+                    bmp
+                }
+
+                // Obtenemos proporciones desde pose (estática)…
+                val p: Proporciones? = poseHelper.analyzeImage(bmpForPose)
+
+                // …y le adjuntamos la info de silueta para el UseCase
                 if (p != null) {
-                    onMedidasDetectadas(p)
+                    p.silueta = features
+                }
+
+                p
+            } catch (e: Exception) {
+                Log.e("CamaraScreen3D", "Error segmentando / analizando imagen estática", e)
+                null
+            }
+
+            // 2) Respaldo: usamos el último resultado LIVE si lo anterior fue nulo
+            val finalProporciones: Proporciones? = fromSegmentation ?: run {
+                val lm = lastResultHolder.lastResult?.landmarks()?.firstOrNull()
+                if (lm != null && lm.isNotEmpty()) {
+                    PoseAnalyzer.calcularProporciones(lm)?.also { pLive ->
+                        // También ligamos la última silueta si existe
+                        if (lastShapeFeatures != null) {
+                            pLive.silueta = lastShapeFeatures
+                        }
+                    }
+                } else {
+                    null
                 }
             }
 
-            onFotoCapturada(bmp)   // ← navega a CinturaScreen
+            if (finalProporciones != null) {
+                Log.d(
+                    "CamaraScreen3D",
+                    "Proporciones finales -> " +
+                            "hombros=${finalProporciones.hombros}, " +
+                            "cintura=${finalProporciones.cintura}, " +
+                            "cadera=${finalProporciones.cadera}, " +
+                            "ratio=${finalProporciones.ratioHombroCadera}, " +
+                            "silueta=${finalProporciones.silueta}"
+                )
+                onMedidasDetectadas(finalProporciones)
+            } else {
+                Log.w("CamaraScreen3D", "No se pudieron calcular proporciones (IMAGE + LIVE)")
+            }
+
+            // Navega a pantalla de cintura con la foto original
+            onFotoCapturada(bmp)
         }
     }
 }
 
-/** ImageProxy -> Bitmap (nombre único para evitar conflictos) */
+/** ImageProxy -> Bitmap */
 private fun ImageProxy.toBitmapYuv(): Bitmap? {
     if (format != ImageFormat.YUV_420_888 || planes.size < 3) return null
 
@@ -309,7 +461,26 @@ private fun ImageProxy.toBitmapYuv(): Bitmap? {
     return bmp
 }
 
-/* ===== Embedding + similitud ===== */
+/** Recorta usando caja normalizada [0,1]x[0,1] */
+private fun Bitmap.cropToBox(box: SegmentacionBodyBox): Bitmap {
+    val w = width
+    val h = height
+    if (w <= 0 || h <= 0) return this
+
+    val left = (box.xMinNorm * w).toInt().coerceIn(0, w - 1)
+    val top = (box.yMinNorm * h).toInt().coerceIn(0, h - 1)
+    val right = (box.xMaxNorm * w).toInt().coerceIn(left + 1, w)
+    val bottom = (box.yMaxNorm * h).toInt().coerceIn(top + 1, h)
+
+    val cropWidth = right - left
+    val cropHeight = bottom - top
+    if (cropWidth <= 0 || cropHeight <= 0) return this
+
+    return Bitmap.createBitmap(this, left, top, cropWidth, cropHeight)
+}
+
+/* ===== Embedding + similitud para comparación de pose ===== */
+
 private fun landmarksToEmbedding(points: List<Triple<Float, Float, Float>>): FloatArray {
     if (points.isEmpty()) return FloatArray(0)
 
@@ -342,7 +513,7 @@ private fun dist3(a: Triple<Float, Float, Float>, b: Triple<Float, Float, Float>
     val dx = a.first - b.first
     val dy = a.second - b.second
     val dz = a.third - b.third
-    return sqrt(dx*dx + dy*dy + dz*dz)
+    return sqrt(dx * dx + dy * dy + dz * dz)
 }
 
 private fun similarity(a: FloatArray, b: FloatArray): Float {
@@ -350,7 +521,7 @@ private fun similarity(a: FloatArray, b: FloatArray): Float {
     val n = min(a.size, b.size)
     var mse = 0f
     for (i in 0 until n) {
-        val d = a[i] - b[i]; mse += d*d
+        val d = a[i] - b[i]; mse += d * d
     }
     mse /= n
     return (1f / (1f + mse)).coerceIn(0f, 1f)
