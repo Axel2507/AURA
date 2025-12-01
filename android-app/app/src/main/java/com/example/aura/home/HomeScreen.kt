@@ -38,6 +38,7 @@ fun HomeScreen(
     onNavigateToCorporal: () -> Unit,
     onNavigateToHistorial: () -> Unit,
     onMenuClick: () -> Unit,
+    onNavigateToFavorites: () -> Unit,
 ) {
     val userData by viewModel.userData.collectAsState()
     val analisisColor by viewModel.analisisColorimetria.collectAsState()
@@ -65,6 +66,7 @@ fun HomeScreen(
                         onClick = {
                             selectedItem = index
                             when (index) {
+                                1 -> onNavigateToFavorites()
                                 2 -> onNavigateToAnalisisColor()
                                 3 -> onNavigateToCorporal()
                                 4 -> onMenuClick()

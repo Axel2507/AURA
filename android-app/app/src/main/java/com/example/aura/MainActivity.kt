@@ -30,8 +30,6 @@ import androidx.navigation.compose.rememberNavController
 import com.example.aura.analisis_colorimetria.AnalisisColorimetriaScreen
 import com.example.aura.analisis_cuerpo.AnalisisCorporalViewModel
 import com.example.aura.analisis_colorimetria.ResultadoColorScreen
-import com.example.aura.AuraSnackbar
-import com.example.aura.TipoMensaje
 import com.example.aura.analisis_cuerpo.screens.AnalisisCorporalScreen
 import com.example.aura.crear_usuario.CrearUsuarioScreen
 import com.example.aura.crear_usuario.EstadoLogin
@@ -50,7 +48,7 @@ import com.example.aura.ui.theme.AURATheme
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-
+import com.example.aura.favoritos.FavoritosScreen
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
@@ -302,6 +300,11 @@ class MainActivity : ComponentActivity() {
                                             windowWidthSizeClass = windowSizeClass.widthSizeClass,
                                             viewModel = homeViewModel,
                                             onMenuClick = { scope.launch { drawerState.open() } },
+                                            onNavigateToFavorites = {
+                                                navController.navigate(Rutas.Favorites.ruta) {
+                                                    launchSingleTop = true
+                                                }
+                                            },
                                             onNavigateToAnalisisColor = {
                                                 navController.navigate(Rutas.AnalisisC.ruta) {
                                                     launchSingleTop = true
@@ -355,16 +358,59 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        composable(Rutas.Favorites.ruta) {
+                            var isLoading by remember { mutableStateOf(true) }
+                            var canGoBack by remember { mutableStateOf(true) }
+
+                            // Animación de Entrada
+                            LaunchedEffect(Unit) {
+                                delay(1000)
+                                isLoading = false
+                            }
+
+                            if (isLoading) {
+                                LoadingScreen(mensaje = "Cargando tus favoritos...")
+                            } else {
+                                FavoritosScreen(
+                                    onBackClick = {
+                                        // Animación de Salida
+                                        if (canGoBack && navController.currentDestination?.route == Rutas.Favorites.ruta) {
+                                            canGoBack = false
+                                            isLoading = true
+                                            scope.launch {
+                                                delay(500)
+                                                navController.popBackStack()
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
 
                         // --- RESULTADO COLOR ---
                         composable(Rutas.ResultadoColor.ruta) {
-                            ResultadoColorScreen(
-                                onBackClick = {
-                                    if (navController.currentDestination?.route == Rutas.ResultadoColor.ruta) {
-                                        navController.popBackStack()
+                            // Nota: Aquí quizás no quieras animación de ENTRADA si vienes directo del análisis,
+                            // pero sí la de SALIDA. Si quieres ambas, descomenta el LaunchedEffect.
+
+                            var isLoading by remember { mutableStateOf(false) } // Empieza en false si ya cargó antes
+                            var canGoBack by remember { mutableStateOf(true) }
+
+                            if (isLoading) {
+                                LoadingScreen(mensaje = "Guardando resultados...")
+                            } else {
+                                ResultadoColorScreen(
+                                    onBackClick = {
+                                        if (canGoBack && navController.currentDestination?.route == Rutas.ResultadoColor.ruta) {
+                                            canGoBack = false
+                                            isLoading = true
+                                            scope.launch {
+                                                delay(800)
+                                                navController.popBackStack()
+                                            }
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
 
                         // --- OLVIDÉ MI CONTRASEÑA ---
@@ -381,26 +427,65 @@ class MainActivity : ComponentActivity() {
 
                         // --- MIS DATOS ---
                         composable(Rutas.MisDatos.ruta) {
-                            MisDatosScreen(
-                                onBackClick = {
-                                    if (navController.currentDestination?.route == Rutas.MisDatos.ruta) {
-                                        navController.popBackStack()
+                            var isLoading by remember { mutableStateOf(true) }
+                            var canGoBack by remember { mutableStateOf(true) }
+
+                            LaunchedEffect(Unit) {
+                                delay(1000) // Un poco más rápido para datos
+                                isLoading = false
+                            }
+
+                            if (isLoading) {
+                                LoadingScreen(mensaje = "Cargando perfil...")
+                            } else {
+                                MisDatosScreen(
+                                    onBackClick = {
+                                        if (canGoBack && navController.currentDestination?.route == Rutas.MisDatos.ruta) {
+                                            canGoBack = false
+                                            isLoading = true
+                                            scope.launch {
+                                                delay(500)
+                                                navController.popBackStack()
+                                            }
+                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
 
                         // --- RECOMENDACIONES ---
                         composable(Rutas.Recomendaciones.ruta) {
-                            RecomendacionesScreen()
+                            var isLoading by remember { mutableStateOf(true) }
+                            var canGoBack by remember { mutableStateOf(true) }
+                            LaunchedEffect(Unit) {
+                                delay(1500) // Tiempo de carga inicial (igual que en tus otras pantallas)
+                                isLoading = false
+                            }
+
+                            if (isLoading) {
+                                // Pantalla de carga mientras entra o sale
+                                LoadingScreen(mensaje = "Preparando tus outfits...")
+                            } else {
+                                // Pantalla real
+                                RecomendacionesScreen(
+                                    onBackClick = {
+                                        // 3. Lógica de salida con animación
+                                        if (canGoBack && navController.currentDestination?.route == Rutas.Recomendaciones.ruta) {
+                                            canGoBack = false // Bloqueamos para evitar doble clic
+                                            isLoading = true  // Mostramos LoadingScreen de nuevo
+                                            scope.launch {
+                                                delay(800) // Esperamos un poco para que se vea la animación
+                                                navController.popBackStack() // Regresamos
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         // --- OTRAS RUTAS (Placeholders) ---
                         composable(Rutas.Profile.ruta) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Perfil") }
-                        }
-                        composable(Rutas.Favorites.ruta) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Favoritos") }
                         }
                         composable(Rutas.Historial.ruta) {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("Historial") }
@@ -409,10 +494,35 @@ class MainActivity : ComponentActivity() {
                         composable(Rutas.AnalisisB.ruta) {
                             val viewModelCorporal: AnalisisCorporalViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
 
-                            AnalisisCorporalScreen(
-                                viewModel = viewModelCorporal,
-                                onBackClick = { navController.popBackStack() }
-                            )
+                            // 1. Estados para controlar la animación
+                            var isLoading by remember { mutableStateOf(true) }
+                            var canGoBack by remember { mutableStateOf(true) }
+
+                            // 2. Animación de Entrada (Simula carga al abrir)
+                            LaunchedEffect(Unit) {
+                                delay(1500)
+                                isLoading = false
+                            }
+
+                            if (isLoading) {
+                                // Mensaje personalizado para corporal
+                                LoadingScreen(mensaje = "Escaneando silueta...")
+                            } else {
+                                AnalisisCorporalScreen(
+                                    viewModel = viewModelCorporal,
+                                    onBackClick = {
+                                        // 3. Lógica de Salida (Muestra loading antes de salir)
+                                        if (canGoBack && navController.currentDestination?.route == Rutas.AnalisisB.ruta) {
+                                            canGoBack = false
+                                            isLoading = true
+                                            scope.launch {
+                                                delay(800) // Tiempo para ver la animación de salida
+                                                navController.popBackStack()
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

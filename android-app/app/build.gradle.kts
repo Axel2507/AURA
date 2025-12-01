@@ -79,6 +79,8 @@ dependencies {
     implementation("com.google.firebase:firebase-functions")
     implementation("io.coil-kt:coil-compose:2.5.0")
     implementation("io.coil-kt:coil-gif:2.5.0")
+    implementation("com.squareup.retrofit2:retrofit:2.9.0")
+    implementation("com.squareup.retrofit2:converter-gson:2.9.0")
     //corporal
     // --- Para ML Kit Pose Detection (modo 2D) ---
     implementation("com.google.mlkit:pose-detection:18.0.0-beta3")

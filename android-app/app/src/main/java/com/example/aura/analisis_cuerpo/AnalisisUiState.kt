@@ -1,7 +1,7 @@
 package com.example.aura.analisis_cuerpo
 
 import android.graphics.Bitmap
-import com.example.aura.analisis_cuerpo.logica.InfoTipoCuerpo
+import com.example.aura.analisis_cuerpo.logic.InfoTipoCuerpo
 
 sealed interface AnalisisUiState {
     // Pantalla de instrucciones inicial

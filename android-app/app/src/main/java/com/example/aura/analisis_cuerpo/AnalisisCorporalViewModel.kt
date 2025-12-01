@@ -6,7 +6,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.aura.analisis_cuerpo.logic.Proporciones
 import com.example.aura.analisis_cuerpo.logic.CalcularTipoCuerpoUseCase
-import com.example.aura.analisis_cuerpo.logica.InfoTipoCuerpo
+import com.example.aura.analisis_cuerpo.logic.InfoTipoCuerpo
+import com.example.aura.analisis_cuerpo.logic.obtenerInfoCuerpo
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -16,9 +17,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
-import kotlin.text.replace
-import kotlin.text.toFloatOrNull
-import kotlin.text.trim
 
 class AnalisisCorporalViewModel : ViewModel() {
 
@@ -35,7 +33,7 @@ class AnalisisCorporalViewModel : ViewModel() {
 
     private var proporcionesInternas: Proporciones? = null
 
-    // VARIABLE NUEVA: Aquí guardaremos los datos temporalmente hasta que el usuario decida guardar
+    // Datos del análisis listo para guardar
     private var datosPendientesDeGuardar: HashMap<String, Any>? = null
 
     fun onIniciar() {
@@ -52,7 +50,6 @@ class AnalisisCorporalViewModel : ViewModel() {
         proporcionesInternas = p
     }
 
-    // PASO 1: Calcular SOLO calcula, NO guarda en base de datos todavía
     fun onCalcular(valorCintura: String) {
         val entrada = valorCintura.trim().replace(',', '.')
         val cinturaCm = entrada.toFloatOrNull()
@@ -72,11 +69,13 @@ class AnalisisCorporalViewModel : ViewModel() {
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                // Cálculo matemático
+                // 1) Cálculo matemático del tipo de cuerpo
                 val nombreTipoCuerpo = calcularTipo(p, cinturaCm)
-                val infoCompleta = obtenerInfoCuerpoReal(nombreTipoCuerpo)
 
-                // PREPARAMOS LOS DATOS PERO NO LOS ENVIAMOS AÚN
+                // 2) Obtener toda la info desde Firestore (con fallback local)
+                val infoCompleta = obtenerInfoTipoCuerpoDesdeFirebase(nombreTipoCuerpo)
+
+                // 3) Preparar datos para AnalisisHechos
                 datosPendientesDeGuardar = hashMapOf(
                     "tipo" to "Corporal",
                     "resultado" to infoCompleta.titulo,
@@ -90,24 +89,23 @@ class AnalisisCorporalViewModel : ViewModel() {
                     )
                 )
 
-                // Solo mostramos el resultado
+                // 4) Mostrar resultado
                 _uiState.value = AnalisisUiState.Resultado(infoCompleta)
 
             } catch (e: Exception) {
-                Log.e(TAG, "Error en el cálculo", e)
+                Log.e(TAG, "Error en el cálculo o carga de datos", e)
                 _uiState.value = AnalisisUiState.Error("Ocurrió un error: ${e.message}")
             }
         }
     }
 
-    // PASO 2: Función NUEVA para guardar cuando se presiona el botón
     fun onGuardar(onSuccess: () -> Unit) {
         val datos = datosPendientesDeGuardar
         val uid = auth.currentUser?.uid
 
         if (datos == null || uid == null) {
             Log.e(TAG, "No hay datos para guardar o usuario no logueado")
-            onSuccess() // Salimos de todas formas
+            onSuccess()
             return
         }
 
@@ -120,13 +118,10 @@ class AnalisisCorporalViewModel : ViewModel() {
                     .await()
 
                 Log.d(TAG, "✅ Guardado exitoso manual")
-
-                // Avisamos a la UI que ya terminó para navegar atrás
                 launch(Dispatchers.Main) { onSuccess() }
 
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error guardando (Permisos o Red)", e)
-                // Opcional: Mostrar error en UI, pero por ahora salimos
                 launch(Dispatchers.Main) { onSuccess() }
             }
         }
@@ -138,13 +133,57 @@ class AnalisisCorporalViewModel : ViewModel() {
         _uiState.value = AnalisisUiState.Instrucciones
     }
 
-    // ... (Tu función obtenerInfoCuerpoReal sigue aquí abajo igual) ...
-    private fun obtenerInfoCuerpoReal(tipo: String): InfoTipoCuerpo {
-        // ... copia el contenido de la función que te di antes ...
-        // Para resumir aquí, usa el mismo 'when' que te pasé en la respuesta anterior
+    // ---------- LECTURA COMPLETA DESDE FIRESTORE ----------
+
+    private fun mapearTipoAFirestoreId(tipo: String): String {
         return when (tipo) {
-            "Triangulo Invertido" -> InfoTipoCuerpo("Triángulo Invertido", "Descripción...", listOf("Tip 1"))
-            else -> InfoTipoCuerpo(tipo, "Descripción...", listOf("Tip 1"))
+            "Triangulo Invertido", "Triángulo Invertido" -> "triangulo-invertido"
+            "Triangulo", "Triángulo", "Triángulo (Pera)", "Triangulo (Pera)" -> "triangulo-pera"
+            "Reloj de Arena", "Reloj de arena" -> "reloj-de-arena"
+            "Rectangulo", "Rectángulo" -> "rectangulo"
+            "Ovalo", "Óvalo", "Circulo", "Círculo" -> "circulo"
+            else -> tipo.lowercase().replace(" ", "-")
+        }
+    }
+
+    private suspend fun obtenerInfoTipoCuerpoDesdeFirebase(tipo: String): InfoTipoCuerpo {
+        val docId = mapearTipoAFirestoreId(tipo)
+
+        return try {
+            val snapshot = db.collection("TiposDeCuerpo")
+                .document(docId)
+                .get()
+                .await()
+
+            if (snapshot.exists()) {
+                val titulo = snapshot.getString("nombre") ?: tipo
+                val descripcion = snapshot.getString("descripcion") ?: ""
+                val objetivo = snapshot.getString("objetivo") ?: ""
+
+                val prendasClaveAny = snapshot.get("prendasClave") as? List<*>
+                val prendasClave = prendasClaveAny
+                    ?.mapNotNull { it as? String }
+                    ?: emptyList()
+
+                val evitarAny = snapshot.get("evitar") as? List<*>
+                val evitar = evitarAny
+                    ?.mapNotNull { it as? String }
+                    ?: emptyList()
+
+                InfoTipoCuerpo(
+                    titulo = titulo,
+                    descripcion = descripcion,
+                    recomendaciones = prendasClave,
+                    evitar = evitar,
+                    objetivo = objetivo
+                )
+            } else {
+                Log.w(TAG, "No existe doc para tipo $tipo, uso fallback local")
+                obtenerInfoCuerpo(tipo)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error leyendo tipo de cuerpo $tipo desde Firestore", e)
+            obtenerInfoCuerpo(tipo)
         }
     }
 }

@@ -21,4 +21,5 @@ sealed class Rutas(val ruta: String) {
     }
     object Loading : Rutas("loading_screen")
     object Splash : Rutas("splash_screen")
+    object Favoritos : Rutas("favoritos")
 }

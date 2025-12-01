@@ -43,38 +43,32 @@ class RecomendacionesViewModel : ViewModel() {
     private val _uiState = MutableStateFlow<RecomendacionesUiState>(RecomendacionesUiState.Idle)
     val uiState: StateFlow<RecomendacionesUiState> = _uiState
 
+    private val _favoritosIds = MutableStateFlow<Set<String>>(emptySet())
+    val favoritosIds: StateFlow<Set<String>> = _favoritosIds
     private val db = FirebaseFirestore.getInstance()
     private val functions = FirebaseFunctions.getInstance()
     private val auth = FirebaseAuth.getInstance()
-    private val TAG = "AURA_DEBUG" // Filtra por este tag en Logcat
+    private val TAG = "AURA_DEBUG"
 
     fun obtenerRecomendaciones() {
         viewModelScope.launch {
             _uiState.value = RecomendacionesUiState.Cargando
 
-            // 1. Verificar Autenticación localmente
             val currentUser = auth.currentUser
             if (currentUser == null) {
-                Log.e(TAG, "❌ ERROR FATAL: No hay usuario logueado en la App.")
                 _uiState.value = RecomendacionesUiState.Error("Debes iniciar sesión primero.")
                 return@launch
             }
 
-            Log.d(TAG, "🟢 Iniciando petición para el UID: ${currentUser.uid}")
-            Log.d(TAG, "📡 Llamando a Cloud Function 'generarRecomendaciones'...")
-
             try {
-                // 2. Llamada a la Cloud Function
+                // Llamada a la Cloud Function
                 val resultado = functions.getHttpsCallable("generarRecomendaciones")
                     .call()
                     .await()
 
-                // 3. Imprimir la respuesta CRUDA del servidor (Esto es lo más importante)
                 val datos = resultado.data as? Map<String, Any>
-                Log.d(TAG, "📩 Respuesta RAW del servidor: $datos")
 
                 if (datos == null) {
-                    Log.e(TAG, "❌ La respuesta data es NULL.")
                     _uiState.value = RecomendacionesUiState.Error("El servidor no devolvió datos.")
                     return@launch
                 }
@@ -82,12 +76,9 @@ class RecomendacionesViewModel : ViewModel() {
                 val status = datos["status"] as? String
 
                 if (status == "success") {
-                    Log.d(TAG, "✅ Status SUCCESS. Procesando listas...")
-
                     // --- Parseo Prendas Sueltas ---
                     val rawPrendas = datos["prendasSueltas"] as? List<Map<String, Any>> ?: emptyList()
                     val listaPrendas = rawPrendas.map { mapToPrenda(it) }
-                    Log.d(TAG, "👗 Prendas parseadas: ${listaPrendas.size}")
 
                     // --- Parseo Conjuntos ---
                     val rawConjuntos = datos["conjuntosArmados"] as? List<Map<String, Any>> ?: emptyList()
@@ -98,23 +89,16 @@ class RecomendacionesViewModel : ViewModel() {
                             prendas = (mapConjunto["prendas"] as? List<Map<String, Any>> ?: emptyList()).map { mapToPrenda(it) }
                         )
                     }
-                    Log.d(TAG, "✨ Conjuntos parseados: ${listaConjuntos.size}")
 
                     _uiState.value = RecomendacionesUiState.Exito(listaPrendas, listaConjuntos)
 
                 } else {
-                    // Aquí es donde capturamos tu error actual
-                    val mensajeError = datos["mensajeError"] as? String
-                        ?: "Error desconocido (Status: $status)"
-
-                    // Si el mensaje es el que mencionas, es problema de Firestore
-                    Log.e(TAG, "❌ Error devuelto por el servidor: $mensajeError")
+                    val mensajeError = datos["mensajeError"] as? String ?: "Error desconocido"
                     _uiState.value = RecomendacionesUiState.Error(mensajeError)
                 }
 
             } catch (e: Exception) {
-                // Errores de red, permisos, etc.
-                Log.e(TAG, "🔥 EXCEPCIÓN LOCAL: ${e.message}", e)
+                Log.e(TAG, "🔥 EXCEPCIÓN: ${e.message}", e)
                 _uiState.value = RecomendacionesUiState.Error("Fallo de conexión: ${e.message}")
             }
         }
@@ -125,36 +109,139 @@ class RecomendacionesViewModel : ViewModel() {
             nombre = map["nombrePrenda"] as? String ?: "Sin nombre",
             tipo = map["tipoPrenda"] as? String ?: "general",
             motivo = map["motivo"] as? String ?: "",
-            urlImagen = map["urlImagen"] as? String ?: "", // Si viene vacío, Coil mostrará gris
+            urlImagen = map["urlImagen"] as? String ?: "",
             colores = (map["coloresSugeridos"] as? List<String>) ?: emptyList()
         )
     }
-    fun guardarFavorito(prenda: Prenda) {
-        val currentUser = auth.currentUser
-        if (currentUser == null) return // Seguridad básica
 
-        Log.d(TAG, " Guardando en favoritos: ${prenda.nombre}")
+    // =========================================================
+    //  NUEVA LÓGICA DE FAVORITOS (Prendas y Conjuntos)
+    // =========================================================
 
-        // Creamos el mapa de datos a guardar
+    /**
+     * Guarda una PRENDA individual en la colección Favoritos
+     */
+    // =========================================================
+    //  LÓGICA CORREGIDA: EVITAR DUPLICADOS (USAR .set EN VEZ DE .add)
+    // =========================================================
+
+    fun guardarPrendaFavorita(prenda: Prenda) {
+        val currentUser = auth.currentUser ?: return
+
         val favoritoData = hashMapOf(
-            "nombrePrenda" to prenda.nombre,
-            "urlImagen" to prenda.urlImagen,
-            "tipo" to prenda.tipo,
+            "tipoItem" to "prenda",
+            "nombre" to prenda.nombre,
+            "subtipo" to prenda.tipo,
             "motivo" to prenda.motivo,
-            // Guardamos la fecha para poder ordenar por "más recientes" luego
+            "urlImagen" to prenda.urlImagen,
+            "colores" to prenda.colores,
             "fechaGuardado" to FieldValue.serverTimestamp()
         )
 
-        // Guardamos en la subcolección "Favoritos" del usuario
+        // TRUCO: Creamos un ID único usando el nombre de la prenda.
+        // Reemplazamos espacios o barras por seguridad, aunque Firestore suele aguantarlos.
+        val uniqueId = "prenda_${prenda.nombre.replace("/", "-")}"
+
         db.collection("Usuarios").document(currentUser.uid)
             .collection("Favoritos")
-            .add(favoritoData)
+            .document(uniqueId) // <--- USAMOS UN ID FIJO
+            .set(favoritoData)  // <--- .set() SOBRESCRIBE SI YA EXISTE
             .addOnSuccessListener {
-                Log.d(TAG, "✅ Guardado con ID: ${it.id}")
-                // Aquí podrías actualizar un estado para mostrar un Toast o cambiar el color del icono
+                Log.d(TAG, "✅ Favorito guardado/actualizado (Sin duplicados)")
             }
             .addOnFailureListener { e ->
                 Log.e(TAG, "❌ Error al guardar favorito", e)
             }
+    }
+
+    fun guardarConjuntoFavorito(conjunto: Conjunto) {
+        val currentUser = auth.currentUser ?: return
+
+        val urlsPrendas = conjunto.prendas.map { it.urlImagen }
+
+        val favoritoData = hashMapOf(
+            "tipoItem" to "outfit",
+            "titulo" to conjunto.titulo,
+            "descripcion" to conjunto.descripcion,
+            "imagenesPrendas" to urlsPrendas,
+            "fechaGuardado" to FieldValue.serverTimestamp()
+        )
+
+        // TRUCO: ID único basado en el título del conjunto
+        val uniqueId = "outfit_${conjunto.titulo.replace("/", "-")}"
+
+        db.collection("Usuarios").document(currentUser.uid)
+            .collection("Favoritos")
+            .document(uniqueId) // <--- ID FIJO
+            .set(favoritoData)  // <--- SOBRESCRIBE
+            .addOnSuccessListener {
+                Log.d(TAG, "✅ Conjunto guardado/actualizado (Sin duplicados)")
+            }
+            .addOnFailureListener { e ->
+                Log.e(TAG, "❌ Error al guardar conjunto", e)
+            }
+    }
+    fun togglePrendaFavorita(prenda: Prenda) {
+        val currentUser = auth.currentUser ?: return
+
+        // Generamos el mismo ID único que usamos antes
+        val idUnico = "prenda_${prenda.nombre.replace("/", "-")}"
+
+        val listaActual = _favoritosIds.value.toMutableSet()
+
+        if (listaActual.contains(idUnico)) {
+            // A) YA ESTABA LIKEADO -> LO QUITAMOS (Borrar de DB y de la lista visual)
+            listaActual.remove(idUnico)
+            _favoritosIds.value = listaActual // Actualiza UI rápido
+
+            db.collection("Usuarios").document(currentUser.uid)
+                .collection("Favoritos").document(idUnico).delete()
+
+        } else {
+            // B) NO ESTABA -> LO GUARDAMOS (Guardar en DB y añadir a lista visual)
+            listaActual.add(idUnico)
+            _favoritosIds.value = listaActual // Actualiza UI rápido
+
+            val favoritoData = hashMapOf(
+                "tipoItem" to "prenda",
+                "nombre" to prenda.nombre,
+                "subtipo" to prenda.tipo,
+                "motivo" to prenda.motivo,
+                "urlImagen" to prenda.urlImagen,
+                "colores" to prenda.colores,
+                "fechaGuardado" to FieldValue.serverTimestamp()
+            )
+            db.collection("Usuarios").document(currentUser.uid)
+                .collection("Favoritos").document(idUnico).set(favoritoData)
+        }
+    }
+    fun toggleConjuntoFavorito(conjunto: Conjunto) {
+        val currentUser = auth.currentUser ?: return
+        val idUnico = "outfit_${conjunto.titulo.replace("/", "-")}"
+
+        val listaActual = _favoritosIds.value.toMutableSet()
+
+        if (listaActual.contains(idUnico)) {
+            // Quitar
+            listaActual.remove(idUnico)
+            _favoritosIds.value = listaActual
+            db.collection("Usuarios").document(currentUser.uid)
+                .collection("Favoritos").document(idUnico).delete()
+        } else {
+            // Guardar
+            listaActual.add(idUnico)
+            _favoritosIds.value = listaActual
+
+            val urlsPrendas = conjunto.prendas.map { it.urlImagen }
+            val favoritoData = hashMapOf(
+                "tipoItem" to "outfit",
+                "titulo" to conjunto.titulo,
+                "descripcion" to conjunto.descripcion,
+                "imagenesPrendas" to urlsPrendas,
+                "fechaGuardado" to FieldValue.serverTimestamp()
+            )
+            db.collection("Usuarios").document(currentUser.uid)
+                .collection("Favoritos").document(idUnico).set(favoritoData)
+        }
     }
 }

@@ -56,7 +56,6 @@ fun InstruccionesScreen(
 
     // 3. Estructura Scaffold con Fondo Degradado (Clave para la barra "invisible")
     Scaffold(
-        containerColor = Color.Transparent, // ¡IMPORTANTE! Transparente para ver el fondo
         topBar = {
             CenterAlignedTopAppBar(
                 title = { }, // Sin título para limpieza visual
@@ -108,7 +107,7 @@ fun InstruccionesScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "INICIAR ANÁLISIS CORPORAL",
+                                text = "COMENZAR ANÁLISIS",
                                 color = Color.White,
                                 fontSize = 18.sp,
                                 fontWeight = FontWeight.Bold
@@ -186,7 +185,7 @@ fun InstruccionesScreen(
 
                 // Título de Sección
                 Text(
-                    text = "Instrucciones Clave",
+                    text = "Cómo prepararte",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.fillMaxWidth()
@@ -225,7 +224,7 @@ fun InstruccionesScreen(
                 // Advertencia de Permisos (Estilo Tarjeta)
                 if (!isPermissionGranted) {
                     Spacer(modifier = Modifier.height(32.dp))
-                    PermissionWarningCard(
+                    PermissionWarningCardStyled(
                         shouldShowRationale = cameraPermissionState.status.shouldShowRationale,
                         onRequestPermission = { cameraPermissionState.launchPermissionRequest() }
                     )
@@ -287,30 +286,111 @@ fun InstructionItemCard(icon: ImageVector, title: String, description: String) {
     }
 }
 @Composable
-fun PermissionWarningCard(shouldShowRationale: Boolean, onRequestPermission: () -> Unit) {
-    val context = LocalContext.current
+fun PermissionWarningCardStyled(
+    shouldShowRationale: Boolean,
+    onRequestPermission: () -> Unit
+) {
+    val context = LocalContext.current // Para abrir la Configuración
+    val colorMoradoAura = Color(0xFF8A2BE2)
+
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
-        shape = RoundedCornerShape(16.dp)
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text("Se requiere cámara", fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
-            Text("Para analizar tu cuerpo necesitamos verte.", color = MaterialTheme.colorScheme.onErrorContainer)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (shouldShowRationale) onRequestPermission()
-                    else {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CameraAlt,
+                    contentDescription = null,
+                    tint = colorMoradoAura,
+                    modifier = Modifier.size(40.dp)
+                )
+                Spacer(modifier = Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Permiso de Cámara",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (shouldShowRationale)
+                            "Necesitamos acceso a tu cámara para realizar el análisis."
+                        else
+                            "Permiso denegado. Habilítalo desde la Configuración de la app.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            val gradient = Brush.horizontalGradient(listOf(Color(0xFFC75AFB), Color(0xFF00C4FF)))
+
+            // --- ¡¡ESTA ES LA LÓGICA CORRECTA!! ---
+            if (shouldShowRationale) {
+                // Caso 1: El usuario negó, pero AÚN PODEMOS PREGUNTAR.
+                // Mostramos "Permitir" y llamamos a launchPermissionRequest.
+                GradientButton(
+                    text = "Permitir",
+                    gradient = gradient,
+                    onClick = onRequestPermission // Lanza el diálogo de permisos
+                )
+            } else {
+                // Caso 2: El usuario negó con "No volver a preguntar".
+                // NO PODEMOS PREGUNTAR. Debemos enviarlo a Configuración.
+                GradientButton(
+                    text = "Habilitar Cámara",
+                    gradient = gradient,
+                    onClick = {
+                        // Abre la Configuración de ESTA app
                         val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
                             data = Uri.fromParts("package", context.packageName, null)
                         }
                         context.startActivity(intent)
                     }
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-            ) {
-                Text("Habilitar Permiso", color = Color.White)
+                )
             }
+        }
+    }
+}
+@Composable
+private fun GradientButton(
+    text: String,
+    gradient: Brush,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(40.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent),
+        contentPadding = PaddingValues()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(gradient, shape = RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                color = Color.White,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

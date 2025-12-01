@@ -8,12 +8,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Favorite       // Corazón lleno
+import androidx.compose.material.icons.filled.FavoriteBorder // Corazón contorno
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.* // Importante para remember y mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,27 +20,29 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage // ¡Asegúrate de importar esto!
-import androidx.compose.material.icons.filled.Favorite // Corazón lleno
-import androidx.compose.material.icons.filled.FavoriteBorder // Corazón contorno
-import androidx.compose.material3.IconButton // Botón para el icono
-import androidx.compose.ui.platform.LocalContext // Para mostrar mensajes (Toasts)
-import android.widget.Toast // Mensaje flotante
+import coil.compose.AsyncImage
+import android.widget.Toast
+import androidx.compose.material.icons.filled.ArrowBack
+
+val AuraPurple = Color(0xFFC75AFB)
 
 @Composable
 fun RecomendacionesScreen(
-    viewModel: RecomendacionesViewModel = viewModel()
+    viewModel: RecomendacionesViewModel = viewModel(),
+    onBackClick: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val favoritosIds by viewModel.favoritosIds.collectAsState()
+    val context = LocalContext.current
 
     val gradientBrush = remember {
-        Brush.horizontalGradient(listOf(Color(0xFFC75AFB), Color(0xFF00C4FF)))
+        Brush.horizontalGradient(listOf(AuraPurple, Color(0xFF00C4FF)))
     }
 
     Column(
@@ -53,15 +54,32 @@ fun RecomendacionesScreen(
     ) {
         Spacer(modifier = Modifier.height(20.dp))
 
-        // Título
-        Text(
-            text = "Tu Guía de Estilo",
-            style = MaterialTheme.typography.headlineMedium.copy(
-                brush = gradientBrush,
-                fontWeight = FontWeight.Bold
-            ),
-            textAlign = TextAlign.Center
-        )
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.Center // Alinea el título al centro
+        ) {
+            // Flecha atrás (Alineada a la izquierda)
+            IconButton(
+                onClick = onBackClick,
+                modifier = Modifier.align(Alignment.CenterStart)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ArrowBack,
+                    contentDescription = "Regresar",
+                    tint = MaterialTheme.colorScheme.onBackground // Se adapta al modo oscuro/claro
+                )
+            }
+
+            // Título (Centrado)
+            Text(
+                text = "Tu Guía de Estilo",
+                style = MaterialTheme.typography.headlineMedium.copy(
+                    brush = gradientBrush,
+                    fontWeight = FontWeight.Bold
+                ),
+                textAlign = TextAlign.Center
+            )
+        }
 
         Spacer(modifier = Modifier.height(20.dp))
 
@@ -88,8 +106,14 @@ fun RecomendacionesScreen(
                     InfoPlaceholder(Icons.Default.Warning, estado.mensaje)
                 }
                 is RecomendacionesUiState.Exito -> {
-                    // Pasamos las dos listas a la vista de resultados
-                    ResultadosView(estado.prendasSueltas, estado.conjuntos)
+                    // Pasamos el ViewModel para poder guardar
+                    ResultadosView(
+                        prendas = estado.prendasSueltas,
+                        conjuntos = estado.conjuntos,
+                        favoritosIds = favoritosIds,
+                        onTogglePrenda = { viewModel.togglePrendaFavorita(it) },
+                        onToggleConjunto = { viewModel.toggleConjuntoFavorito(it) }
+                    )
                 }
                 is RecomendacionesUiState.Idle -> {
                     InfoPlaceholder(
@@ -103,7 +127,13 @@ fun RecomendacionesScreen(
 }
 
 @Composable
-fun ResultadosView(prendas: List<Prenda>, conjuntos: List<Conjunto>) {
+fun ResultadosView(
+    prendas: List<Prenda>,
+    conjuntos: List<Conjunto>,
+    favoritosIds: Set<String>,
+    onTogglePrenda: (Prenda) -> Unit,
+    onToggleConjunto: (Conjunto) -> Unit
+) {
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(24.dp),
         contentPadding = PaddingValues(bottom = 40.dp)
@@ -112,14 +142,19 @@ fun ResultadosView(prendas: List<Prenda>, conjuntos: List<Conjunto>) {
         if (conjuntos.isNotEmpty()) {
             item {
                 Text(
-                    text = "✨ Conjuntos Sugeridos",
+                    text = "Conjuntos Sugeridos",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
                 )
             }
             items(conjuntos) { conjunto ->
-                ConjuntoCard(conjunto)
+                val idCheck = "outfit_${conjunto.titulo.replace("/", "-")}"
+                ConjuntoCard(
+                    conjunto = conjunto,
+                    esFavorito = favoritosIds.contains(idCheck),
+                    onToggle = { onToggleConjunto(conjunto) }
+                )
             }
         }
 
@@ -127,7 +162,7 @@ fun ResultadosView(prendas: List<Prenda>, conjuntos: List<Conjunto>) {
         if (prendas.isNotEmpty()) {
             item {
                 Text(
-                    text = "👗 Prendas Clave",
+                    text = "Prendas Clave",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary,
@@ -135,7 +170,12 @@ fun ResultadosView(prendas: List<Prenda>, conjuntos: List<Conjunto>) {
                 )
             }
             items(prendas) { prenda ->
-                PrendaCard(prenda)
+                val idCheck = "prenda_${prenda.nombre.replace("/", "-")}"
+                PrendaCard(
+                    prenda = prenda,
+                    esFavorito = favoritosIds.contains(idCheck),
+                    onToggle = { onTogglePrenda(prenda) }
+                )
             }
         }
     }
@@ -143,23 +183,49 @@ fun ResultadosView(prendas: List<Prenda>, conjuntos: List<Conjunto>) {
 
 // --- TARJETA PARA UN CONJUNTO COMPLETO ---
 @Composable
-fun ConjuntoCard(conjunto: Conjunto) {
+fun ConjuntoCard(
+    conjunto: Conjunto,
+    esFavorito: Boolean,
+    onToggle: () -> Unit
+) {
+
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-        shape = RoundedCornerShape(16.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = conjunto.titulo,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
-            )
-            Text(
-                text = conjunto.descripcion,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+
+            // Fila superior: Título/Descripción a la izq, Corazón a la derecha
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Textos (Usamos weight para que ocupen el espacio disponible menos el botón)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = conjunto.titulo,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = conjunto.descripcion,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                // Botón Corazón
+                IconButton(onClick = onToggle){
+                    Icon(
+                        imageVector = if (esFavorito) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = "Favorito",
+                        tint = if (esFavorito) Color(0xFFC75AFB) else Color.Gray
+                    )
+                }
+            }
+
             Spacer(modifier = Modifier.height(12.dp))
 
             // Carrusel horizontal de las prendas del conjunto
@@ -201,7 +267,13 @@ fun PrendaMiniCard(prenda: Prenda) {
 
 // --- TARJETA DETALLADA PARA PRENDA INDIVIDUAL ---
 @Composable
-fun PrendaCard(prenda: Prenda) {
+fun PrendaCard(
+    prenda: Prenda,
+    esFavorito: Boolean,
+    onToggle: () -> Unit
+) {
+    var esFavorito by remember { mutableStateOf(false) }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -227,7 +299,7 @@ fun PrendaCard(prenda: Prenda) {
 
             Spacer(modifier = Modifier.width(16.dp))
 
-            // Texto a la derecha
+            // Texto en el centro
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = prenda.nombre,
@@ -235,7 +307,7 @@ fun PrendaCard(prenda: Prenda) {
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = prenda.tipo.uppercase(), // Ej: SUPERIOR
+                    text = prenda.tipo.uppercase(),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color(0xFFC75AFB)
                 )
@@ -246,6 +318,15 @@ fun PrendaCard(prenda: Prenda) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            // Botón Corazón a la derecha
+            IconButton(onClick = onToggle){
+                Icon(
+                    imageVector = if (esFavorito) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = "Favorito",
+                    tint = if (esFavorito) Color(0xFFC75AFB) else Color.Gray
                 )
             }
         }

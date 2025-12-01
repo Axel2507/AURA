@@ -1,11 +1,18 @@
-package com.example.aura.analisis_cuerpo.logica
+package com.example.aura.analisis_cuerpo.logic
 
 data class InfoTipoCuerpo(
     val titulo: String,
     val descripcion: String,
-    val recomendaciones: List<String>
+    val recomendaciones: List<String>,   // prendasClave
+    val evitar: List<String> = emptyList(), // NUEVO
+    val objetivo: String = ""                // NUEVO
 )
 
+/**
+ * Fallback local por si Firestore falla o no existe el doc.
+ * Si quieres después puedes enriquecerlo con objetivo/evitar,
+ * pero gracias a los valores por defecto no es obligatorio.
+ */
 fun obtenerInfoCuerpo(tipo: String): InfoTipoCuerpo {
     return when (tipo) {
         "Triangulo Invertido" -> InfoTipoCuerpo(
@@ -44,7 +51,7 @@ fun obtenerInfoCuerpo(tipo: String): InfoTipoCuerpo {
                 "Los estampados pueden ayudarte a dirigir la atención a zonas específicas."
             )
         )
-        "Ovalo" -> InfoTipoCuerpo( // Agregué Óvalo por si acaso sale en la lógica matemática
+        "Ovalo" -> InfoTipoCuerpo(
             titulo = "Óvalo (Manzana)",
             descripcion = "El volumen se concentra más en la zona abdominal y el torso.",
             recomendaciones = listOf(
