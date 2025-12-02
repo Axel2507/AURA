@@ -34,4 +34,5 @@ sealed interface AnalisisColorimetriaUiState {
     ) : AnalisisColorimetriaUiState
 
     data class Error(val mensaje: String) : AnalisisColorimetriaUiState
+
 }

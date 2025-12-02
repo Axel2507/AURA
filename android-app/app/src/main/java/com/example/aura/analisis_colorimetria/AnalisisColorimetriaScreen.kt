@@ -51,3 +51,5 @@ fun AnalisisColorimetriaScreen(
         }
     }
 }
+
+

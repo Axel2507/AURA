@@ -49,6 +49,11 @@ import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.aura.favoritos.FavoritosScreen
+import android.content.Context
+import com.example.aura.analisis_colorimetria.AnalisisColorimetriaViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3WindowSizeClassApi::class)
 class MainActivity : ComponentActivity() {
@@ -61,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private val misDatosViewModel: MisDatosViewModel by viewModels()
 
     private val auth: FirebaseAuth = FirebaseAuth.getInstance()
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
