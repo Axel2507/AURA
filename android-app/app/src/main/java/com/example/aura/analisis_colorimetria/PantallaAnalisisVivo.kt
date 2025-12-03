@@ -8,14 +8,12 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
-import java.nio.ByteBuffer
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
-import androidx.camera.core.AspectRatio
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
@@ -58,7 +56,6 @@ import com.google.mlkit.vision.face.FaceDetectorOptions
 import android.util.Log
 import androidx.camera.core.ExperimentalGetImage
 import androidx.compose.material3.MaterialTheme
-import kotlin.math.roundToInt
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
