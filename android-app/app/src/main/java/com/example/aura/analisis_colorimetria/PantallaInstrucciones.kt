@@ -18,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,13 +35,13 @@ import com.google.accompanist.permissions.isGranted
 import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.shouldShowRationale
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.ui.draw.clip
 
 @OptIn(ExperimentalPermissionsApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun PantallaInstrucciones(
     onComenzarClick: () -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    colorBotonBack: Color = MaterialTheme.colorScheme.onBackground
 ) {
 
     val cameraPermissionState = rememberPermissionState(
@@ -76,7 +74,7 @@ fun PantallaInstrucciones(
                         Icon( // <-- El Icon AHORA SÍ ESTÁ DENTRO
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Volver",
-                            tint = Color.White
+                            tint = colorBotonBack
                         )
                     }
                 },

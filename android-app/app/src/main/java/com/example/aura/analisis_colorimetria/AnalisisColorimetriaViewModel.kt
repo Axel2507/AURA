@@ -1,7 +1,6 @@
 package com.example.aura.analisis_colorimetria
 
 import android.graphics.Bitmap
-import android.graphics.PointF
 import android.util.Log
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.ViewModel
@@ -25,9 +24,7 @@ import com.google.firebase.firestore.firestore
 import kotlinx.coroutines.tasks.await
 import androidx.compose.ui.graphics.toArgb
 import android.graphics.Color as AndroidColor
-import java.text.Normalizer
 
-// Enum único para el semáforo
 enum class EstadoCalidad { OPTIMA, MUY_OSCURA, MUY_BRILLANTE }
 
 class AnalisisColorimetriaViewModel() : ViewModel() {
@@ -120,8 +117,8 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
 
                 if (calidadLuz != EstadoCalidad.OPTIMA) {
                     val mensaje = when(calidadLuz) {
-                        EstadoCalidad.MUY_OSCURA -> "⚠️ Muy oscuro. Busca luz natural."
-                        EstadoCalidad.MUY_BRILLANTE -> "⚠️ Mucho brillo. Evita sol directo."
+                        EstadoCalidad.MUY_OSCURA -> "Muy oscuro. Busca luz natural."
+                        EstadoCalidad.MUY_BRILLANTE -> " Mucho brillo. Evita sol directo."
                         else -> "Ajustando..."
                     }
                     activarCooldown(mensaje)
@@ -132,7 +129,7 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
                 val (calidadFoco, nitidez, exposicion) = evaluarCalidadImagen(bitmapOriginal, face)
 
                 if (calidadFoco < 0.60f) {
-                    activarCooldown("📷 Enfoca mejor el rostro")
+                    activarCooldown(" Enfoca mejor el rostro")
                     return@launch
                 }
 
@@ -149,7 +146,7 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
                 faceCapturado = face
 
                 withContext(Dispatchers.Main) {
-                    _uiState.value = AnalisisColorimetriaUiState.Analizando("✅ Foto válida. Analizando...")
+                    _uiState.value = AnalisisColorimetriaUiState.Analizando(" Foto válida. Analizando...")
                 }
 
                 // Ahora sí, el análisis leerá los colores reales del usuario
@@ -185,11 +182,9 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
 
             // 3. CABELLO (EXTRACCIÓN PURA, SIN MAQUILLAJE)
             withContext(Dispatchers.Main) { _uiState.value = AnalisisColorimetriaUiState.Analizando("Analizando cabello...") }
-            val coloresCabelloCrudos = extraerColorCabelloExhaustivo(face, bitmap)
-            Log.d("ColorExtraction", "Cabello: ${coloresCabelloCrudos.size} píxeles extraídos")
-            val colorCabelloFinal = calcularColorRobusto(coloresCabelloCrudos, "CABELLO")
-
-            Log.d("ColorExtraction", "FINALES -> Piel:${colorToRGB(colorPielFinal)} Ojos:${colorToRGB(colorOjosFinal)} Cabello:${colorToRGB(colorCabelloFinal)}")
+            val colorCabelloInt = analizarCabelloAvanzado(face, bitmap)
+            val colorCabelloFinal = Color(colorCabelloInt)
+            Log.d("ColorExtraction", "CABELLO FINAL (K-Means): ${colorToRGB(colorCabelloFinal)}")
 
             // Clasificación
             val lumPiel = colorToLuminance(colorPielFinal)
@@ -400,38 +395,6 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
     private fun boostOscuridad(c: Color, factor: Float): Color {
         return Color((c.red * factor).coerceIn(0f, 1f), (c.green * factor).coerceIn(0f, 1f), (c.blue * factor).coerceIn(0f, 1f))
     }
-
-    private fun extraerMuestrasEnGrid(bitmap: Bitmap, centro: PointF, step: Int, grid: Int): List<Color> {
-        val lista = mutableListOf<Color>()
-        val startOffset = (step * (grid - 1)) / 2
-        for (i in 0 until grid) {
-            for (j in 0 until grid) {
-                val x = centro.x - startOffset + (i * step)
-                val y = centro.y - startOffset + (j * step)
-                lista.addAll(extraerColoresRegion(bitmap, PointF(x, y), step / 3))
-            }
-        }
-        return lista
-    }
-
-    private fun extraerColoresRegion(bitmap: Bitmap, punto: PointF, radio: Int): List<Color> {
-        val lista = mutableListOf<Color>()
-        try {
-            val x0 = (punto.x - radio).toInt().coerceIn(0, bitmap.width - 1)
-            val y0 = (punto.y - radio).toInt().coerceIn(0, bitmap.height - 1)
-            val x1 = (punto.x + radio).toInt().coerceIn(x0 + 1, bitmap.width)
-            val y1 = (punto.y + radio).toInt().coerceIn(y0 + 1, bitmap.height)
-            for (y in y0 until y1) {
-                for (x in x0 until x1) {
-                    val px = bitmap.getPixel(x, y)
-                    val r = AndroidColor.red(px); val g = AndroidColor.green(px); val b = AndroidColor.blue(px)
-                    if ((r+g+b) > 30) lista.add(Color(px))
-                }
-            }
-        } catch (e: Exception) {}
-        return lista
-    }
-
     private fun colorToRGB(c: Color) = "(${(c.red*255).toInt()}, ${(c.green*255).toInt()}, ${(c.blue*255).toInt()})"
     private fun colorToLuminance(c: Color) = (0.299f * c.red + 0.587f * c.green + 0.114f * c.blue) * 255f
 
@@ -588,42 +551,112 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
 // ==================== MEJORA extraerColorCabelloExhaustivo ====================
 // Reemplaza tu función actual por esta versión mejorada:
 
-    private fun extraerColorCabelloExhaustivo(face: Face, bitmap: Bitmap): List<Color> {
-        val colores = mutableListOf<Color>()
+    private fun analizarCabelloAvanzado(face: Face, bitmap: Bitmap): Int {
+        val muestrasFinales = mutableListOf<Int>()
         val box = face.boundingBox
 
-        // Ancho y alto de la cara detectada
-        val ancho = box.width()
-        val alto = box.height()
-
-        // --- ESTRATEGIA: ARCO SUPERIOR (DIADEMA) ---
-        // En lugar de bajar a la frente, nos mantenemos en el límite superior del cuadro.
-
-        // 1. RAÍZ CENTRAL (Coronilla)
-        // Justo en el borde superior (0% a 2% del alto), evitamos bajar al 15% donde empieza la frente.
-        val topY = box.top + (alto * 0.02f)
+        // Coordenadas de inicio: Centro de la frente (seguro que es piel)
         val centerX = box.centerX().toFloat()
+        val startY = box.top + (box.height() * 0.15f) // 15% abajo del borde superior (frente)
 
-        // Grid denso en la raíz central
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(centerX, topY), step = 6, grid = 5))
+        // Escaneamos 3 líneas verticales: Centro, Izquierda y Derecha (para las entradas)
+        // Esto cubre si tiene raya en medio o peinado de lado.
+        val xOffsets = listOf(0f, -box.width() * 0.15f, box.width() * 0.15f)
 
-        // 2. ENTRADAS LATERALES SUPERIORES (Donde se estira el pelo recogido)
-        // Nos movemos hacia las esquinas superiores, donde el pelo suele nacer.
-        val cornerY = box.top + (alto * 0.04f) // Un poquito más abajo que el centro
-        val offsetX = ancho * 0.35f // Nos alejamos del centro (35% hacia cada lado)
+        for (offset in xOffsets) {
+            val xActual = centerX + offset
 
-        val cornerIzqX = centerX - offsetX
-        val cornerDerX = centerX + offsetX
+            // --- LA MAGIA: CAMINAR HACIA ARRIBA ---
+            // Vamos desde la frente (Y alto) hacia el borde de la foto (Y bajo)
+            // Buscamos el cambio: Piel -> Pelo -> Fondo
+            var encontroPelo = false
+            var y = startY
 
-        // Muestreamos ambos lados
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(cornerIzqX, cornerY), step = 8, grid = 4))
-        colores.addAll(extraerMuestrasEnGrid(bitmap, PointF(cornerDerX, cornerY), step = 8, grid = 4))
+            // Límite: No subir más allá del borde de la foto o un margen razonable arriba de la cabeza
+            val limiteSuperior = (box.top - box.height() * 0.1f).coerceAtLeast(0f)
 
-        Log.d("ColorExtraction", "Muestras crudas de cabello: ${colores.size}")
+            while (y > limiteSuperior) {
+                val pixel = try {
+                    bitmap.getPixel(xActual.toInt(), y.toInt())
+                } catch (e: Exception) { break }
 
-        // --- 3. FILTRO DE LIMPIEZA (CRUCIAL) ---
-        // Aquí eliminamos la piel que se haya colado.
-        return filtrarPielYReflejos(colores)
+                if (esFondo(pixel)) {
+                    // Si tocamos fondo/pared, PARAMOS inmediatamente en esta línea.
+                    // Ya no hay más pelo arriba.
+                    break
+                }
+
+                if (esCabello(pixel)) {
+                    encontroPelo = true
+                    muestrasFinales.add(pixel)
+                } else if (encontroPelo) {
+                    // Si ya habíamos encontrado pelo y volvemos a encontrar "no cabello" (piel muy clara?),
+                    // podría ser una raya o reflejo, seguimos un poco más.
+                }
+
+                y -= 4 // Subimos 4 píxeles en cada paso (optimización)
+            }
+        }
+
+        // Si no encontramos nada (ej. calvo o gorra), devolvemos negro o gris oscuro
+        if (muestrasFinales.isEmpty()) return android.graphics.Color.DKGRAY
+
+        // Usamos tu K-Means filtrado que te pasé antes para limpiar el resultado final
+        return procesarConKMeans(muestrasFinales)
+    }
+
+// --- FUNCIONES DE VALIDACIÓN (DETECTORES) ---
+
+    // Detecta si el pixel es pared, cielo o luz blanca (Filtro de Temperatura)
+    private fun esFondo(color: Int): Boolean {
+        val r = android.graphics.Color.red(color)
+        val g = android.graphics.Color.green(color)
+        val b = android.graphics.Color.blue(color)
+        val lum = (0.299 * r + 0.587 * g + 0.114 * b)
+
+        // 1. Regla del Azul: Si tiene más Azul que Rojo, es fondo (pared, cielo, reflejo frío).
+        // El pelo humano SIEMPRE es cálido (R > B).
+        if (b > r + 5) return true
+
+        // 2. Regla del Blanco Puro: Pared blanca quemada por la luz
+        if (lum > 245) return true
+
+        return false
+    }
+
+    // Detecta si el pixel tiene pinta de ser pelo (Oscuro o con textura, no piel)
+    private fun esCabello(color: Int): Boolean {
+        val r = android.graphics.Color.red(color)
+        val g = android.graphics.Color.green(color)
+        val b = android.graphics.Color.blue(color)
+
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(color, hsv)
+        val h = hsv[0]; val s = hsv[1]; val v = hsv[2]
+
+        // Definición de Piel típica (para descartarla)
+        val esPiel = (h in 10f..45f) && (s in 0.2f..0.7f) && (v > 0.4f)
+
+        // Definición de Fondo (reutilizamos lógica básica)
+        val esFondoSimple = (b > r) || (v > 0.95f)
+
+        // Es cabello si NO es piel y NO es fondo
+        return !esPiel && !esFondoSimple
+    }
+
+    // Función auxiliar para tomar un área pequeña de 5x5 píxeles
+    private fun tomarMuestra(bitmap: Bitmap, x: Float, y: Float): List<Int> {
+        val lista = mutableListOf<Int>()
+        if (x < 0 || y < 0 || x >= bitmap.width || y >= bitmap.height) return lista
+
+        try {
+            val pixel = bitmap.getPixel(x.toInt(), y.toInt())
+            lista.add(pixel)
+            // Agregamos vecinos para tener más datos
+            if (x + 2 < bitmap.width) lista.add(bitmap.getPixel((x + 2).toInt(), y.toInt()))
+            if (x - 2 > 0) lista.add(bitmap.getPixel((x - 2).toInt(), y.toInt()))
+        } catch (e: Exception) { /* Ignorar bordes */ }
+        return lista
     }
     private fun calcularPromedioConClustering(colores: List<Color>): Color {
         if (colores.isEmpty()) return Color.Gray
@@ -813,5 +846,89 @@ class AnalisisColorimetriaViewModel() : ViewModel() {
         // Quitamos el 20% más brillante restante para asegurar pigmento puro.
         return coloresValidos.sortedBy { (it.red + it.green + it.blue) }
             .dropLast((coloresValidos.size * 0.2).toInt())
+    }
+    private fun procesarConKMeans(pixels: List<Int>): Int {
+        if (pixels.isEmpty()) return android.graphics.Color.BLACK
+
+        // 1. Convertir a HSV
+        val hsvSamples = pixels.map { color ->
+            val hsv = FloatArray(3)
+            android.graphics.Color.colorToHSV(color, hsv)
+            hsv // [0] Hue, [1] Sat, [2] Val
+        }
+
+        // 2. Ordenar por Brillo (Value) para separar Piel (Claro) de Pelo (Oscuro)
+        val sortedByVal = hsvSamples.sortedBy { it[2] }
+
+        // Si hay pocos datos, devolvemos el promedio directo
+        if (sortedByVal.size < 10) {
+            val promedio = promediarHSV(hsvSamples)
+            return android.graphics.Color.HSVToColor(promedio) // <--- ESTO FALTABA
+        }
+
+        val mitad = sortedByVal.size / 2
+        val grupoOscuro = sortedByVal.subList(0, mitad)
+        val grupoClaro = sortedByVal.subList(mitad, sortedByVal.size)
+
+        val promedioClaro = promediarHSV(grupoClaro)
+
+        // Regla: Si el grupo claro parece piel, el grupo oscuro es definitivamente el pelo.
+        // Piel: Hue [10-45], Sat [0.2-0.7]
+        val claroEsPiel = (promedioClaro[0] in 10f..45f) && (promedioClaro[1] in 0.2f..0.7f)
+
+        // DECISIÓN: ¿Qué grupo es el pelo?
+        // Si el claro es piel, usamos el oscuro. Si no, usamos el que tenga menos brillo (generalmente pelo).
+        val grupoCandidato = if (claroEsPiel) grupoOscuro else grupoOscuro
+
+        // --- MEJORA CLAVE: EXTRAER EL PIGMENTO REAL ---
+        // En lugar de promediar todo el grupo (que incluye sombras negras),
+        // filtramos para quedarnos con los píxeles que tienen COLOR (Saturación).
+
+        val pigmentoPuro = grupoCandidato.filter { hsv ->
+            // Eliminamos lo muy oscuro (sombras profundas) y lo muy gris (sin color)
+            val esSombra = hsv[2] < 0.15f
+            val esGris = hsv[1] < 0.10f
+            !esSombra && !esGris
+        }
+
+        // Si después de filtrar nos queda algo, usamos eso. Si no, volvemos al grupo completo.
+        val grupoFinal = if (pigmentoPuro.isNotEmpty()) pigmentoPuro else grupoCandidato
+
+        // Obtenemos el promedio del pigmento
+        val hsvFinal = promediarHSV(grupoFinal)
+
+        // BOOST DE SATURACIÓN:
+        // El pelo digital siempre se ve más gris que en la realidad. Le damos vida.
+        // Aumentamos la saturación un 15% para recuperar el color real.
+        hsvFinal[1] = (hsvFinal[1] * 1.15f).coerceAtMost(1.0f)
+
+        // Si el brillo es muy bajo (<20%) pero hay saturación, aclaramos un poco para que no se vea negro puro
+        if (hsvFinal[2] < 0.2f && hsvFinal[1] > 0.2f) {
+            hsvFinal[2] = 0.25f
+        }
+
+        return android.graphics.Color.HSVToColor(hsvFinal)
+    }
+
+    // Función auxiliar para promediar (se mantiene igual, pero la pongo por si acaso)
+    // Devuelve [Hue, Saturation, Value]
+    private fun promediarHSV(samples: List<FloatArray>): FloatArray {
+        if (samples.isEmpty()) return floatArrayOf(0f, 0f, 0f)
+        var hX = 0f; var hY = 0f
+        var s = 0f; var v = 0f
+
+        samples.forEach {
+            val rad = Math.toRadians(it[0].toDouble())
+            hX += Math.cos(rad).toFloat()
+            hY += Math.sin(rad).toFloat()
+            s += it[1]
+            v += it[2]
+        }
+
+        val size = samples.size.toFloat()
+        val avgH = Math.toDegrees(Math.atan2(hY.toDouble(), hX.toDouble())).toFloat()
+        val finalH = if (avgH < 0) avgH + 360f else avgH
+
+        return floatArrayOf(finalH, s / size, v / size)
     }
 }

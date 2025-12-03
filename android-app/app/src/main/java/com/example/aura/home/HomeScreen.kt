@@ -1,6 +1,5 @@
 package com.example.aura.home
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -208,22 +207,19 @@ fun HomeScreen(
                 }
             }
 
-            // --- 5. Botón Historial ---
+            // --- 5. Tarjeta Recomendaciones / Generar resultados ---
             item {
-                OutlinedButton(
-                    onClick = { onNavigateToHistorial() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
-                ) {
-                    Text(
-                        "Ver historial completo",
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
+                AnalisisCard(
+                    titulo = "Generar resultados",
+                    subtitulo = "Recomendaciones",
+                    fecha = "Combina tus análisis",
+                    icono = Icons.Filled.CheckCircle,   // Icono similar al del menú lateral
+                    onClick = {
+                        // Reutilizamos el callback que antes abría el historial
+                        // Aquí puedes tener ya navegando a la pantalla de Recomendaciones.
+                        onNavigateToHistorial()
+                    }
+                )
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
@@ -296,7 +292,6 @@ fun MisionVisionCard() {
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Descubre tu Esencia",
@@ -352,7 +347,7 @@ fun AnalisisCard(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = titulo,
+                        text = titulo.uppercase(),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = Color.White

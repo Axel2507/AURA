@@ -31,7 +31,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 @Composable
 fun MisDatosScreen(
     onBackClick: () -> Unit,
-    viewModel: MisDatosViewModel = viewModel()
+    viewModel: MisDatosViewModel = viewModel(),
+    colorBotonBack: Color = MaterialTheme.colorScheme.onBackground
 ) {
     val context = LocalContext.current
 
@@ -82,7 +83,7 @@ fun MisDatosScreen(
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Volver",
-                            tint = Color.White
+                            tint = colorBotonBack
                         )
                     }
                 },

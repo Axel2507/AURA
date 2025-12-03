@@ -36,7 +36,6 @@ import androidx.compose.ui.unit.sp
 import com.example.aura.ui.theme.AURATheme
 import com.google.accompanist.flowlayout.FlowRow
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.runtime.getValue
 
 /**
  * Helper para convertir un String Hex (ej. "#FFFFFF") en un objeto Color de Compose.

@@ -71,7 +71,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        Log.d(TAG, "🚀 MainActivity onCreate() iniciado")
+        Log.d(TAG, " MainActivity onCreate() iniciado")
         enableEdgeToEdge()
 
         setContent {
@@ -327,7 +327,7 @@ class MainActivity : ComponentActivity() {
                                                 }
                                             },
                                             onNavigateToHistorial = {
-                                                navController.navigate(Rutas.Historial.ruta) {
+                                                navController.navigate(Rutas.Recomendaciones.ruta) {
                                                     launchSingleTop = true
                                                 }
                                             }

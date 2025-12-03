@@ -71,7 +71,8 @@ fun PantallaAnalisisVivo(
     mensajeGuia: String,
     onImagenCapturada: (Face, Bitmap) -> Unit,
     onMensajeGuiaActualizado: (String) -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    colorBotonBack: Color = MaterialTheme.colorScheme.onBackground
 ) {
 
     // Obtenemos el contexto y lo convertimos a nuestra Activity
@@ -178,24 +179,24 @@ fun PantallaAnalisisVivo(
                                     if (esExito && face != null) {
                                         onMensajeGuiaActualizado(mensajeError)
                                         try {
-                                            Log.d("Bitmap", "📸 Condiciones perfectas, iniciando conversión...")
+                                            Log.d("Bitmap", "Condiciones perfectas, iniciando conversión...")
                                             val bitmap = imageProxy.convertirABitmapPropio()
                                             if (bitmap != null) {
-                                                Log.d("Bitmap", "✅ Bitmap generado: ${bitmap.width}x${bitmap.height}")
+                                                Log.d("Bitmap", " Bitmap generado: ${bitmap.width}x${bitmap.height}")
                                                 onImagenCapturada(face, bitmap)
                                             } else {
-                                                Log.e("Bitmap", "❌ El Bitmap llegó nulo")
+                                                Log.e("Bitmap", " El Bitmap llegó nulo")
                                             }
 
                                         } catch (e: Exception) {
-                                            Log.e("Bitmap", "❌ Error fatal capturando", e)
+                                            Log.e("Bitmap", " Error fatal capturando", e)
                                             onMensajeGuiaActualizado("Error al capturar imagen")
                                         }
                                     }
                                     imageProxy.close()
                                 }
                                 .addOnFailureListener { e ->
-                                    Log.e("Bitmap", "❌ Error MLKit", e)
+                                    Log.e("Bitmap", " Error MLKit", e)
                                     onMensajeGuiaActualizado("Error del analizador")
                                     imageProxy.close()
                                 }
@@ -283,7 +284,7 @@ fun PantallaAnalisisVivo(
                 Icon( // <-- El Icon AHORA SÍ ESTÁ DENTRO
                     imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                     contentDescription = "Volver",
-                    tint = Color.White
+                    tint = colorBotonBack
                 )
             }
     }
@@ -513,7 +514,7 @@ private fun estaEnOvalo(
 // CAMBIAMOS EL NOMBRE AQUÍ: de 'toBitmap' a 'convertirABitmapPropio'
 fun ImageProxy.convertirABitmapPropio(): Bitmap? {
     val start = System.currentTimeMillis()
-    Log.d("AURA_CONVERTER", "🚀 Inicio conversión PROPIA (Fix Samsung)") // Nuevo Log
+    Log.d("AURA_CONVERTER", "Inicio conversión PROPIA (Fix Samsung)") // Nuevo Log
 
     try {
         // 1. Obtener datos crudos (Usando la función de corrección manual)
@@ -558,13 +559,13 @@ fun ImageProxy.convertirABitmapPropio(): Bitmap? {
         val r = (pixel shr 16) and 0xFF
         val g = (pixel shr 8) and 0xFF
         val b = pixel and 0xFF
-        Log.d("AURA_CONVERTER", "✅ Conversión + Rotación ($rotationDegrees°). Centro: R=$r G=$g B=$b")
+        Log.d("AURA_CONVERTER", " Conversión + Rotación ($rotationDegrees°). Centro: R=$r G=$g B=$b")
         */
 
         return bitmapFinal
 
     } catch (e: Exception) {
-        Log.e("AURA_CONVERTER", "❌ Error fatal en conversión", e)
+        Log.e("AURA_CONVERTER", " Error fatal en conversión", e)
         return null
     }
 }

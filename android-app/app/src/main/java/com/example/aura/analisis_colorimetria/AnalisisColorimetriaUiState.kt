@@ -4,12 +4,8 @@ package com.example.aura.analisis_colorimetria
 
 import androidx.compose.ui.graphics.Color
 import com.google.firebase.Firebase
-import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.firestore
-
-private val auth: FirebaseAuth = Firebase.auth
 private val db: FirebaseFirestore = Firebase.firestore
 
 sealed interface AnalisisColorimetriaUiState {

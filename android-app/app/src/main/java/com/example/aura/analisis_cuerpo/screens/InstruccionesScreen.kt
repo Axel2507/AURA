@@ -38,7 +38,8 @@ import com.google.accompanist.permissions.shouldShowRationale
 fun InstruccionesScreen(
     onIniciar: () -> Unit,
     onPermisoOk: () -> Unit,
-    onBackClick: () -> Unit
+    onBackClick: () -> Unit,
+    colorBotonBack: Color = MaterialTheme.colorScheme.onBackground
 ) {
     // 1. Permisos
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
@@ -64,7 +65,7 @@ fun InstruccionesScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Volver",
-                            tint = Color.White // Blanco para contrastar con el degradado
+                            tint = colorBotonBack
                         )
                     }
                 },
